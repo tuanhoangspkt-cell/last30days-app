@@ -21,6 +21,7 @@ STATIC_DIR = APP_DIR / "static"
 USAGE_FILE = APP_DIR / "usage.json"
 WATCHLIST_FILE = APP_DIR / "watchlist.json"
 BOOKMARKS_FILE = APP_DIR / "bookmarks.json"
+KEY_POOL_FILE = APP_DIR / "key_pool.json"
 
 SKILL_SCRIPT_CANDIDATES = [
     Path.home() / ".gemini" / "config" / "skills" / "last30days" / "scripts" / "last30days.py",
@@ -39,6 +40,8 @@ MANAGED_KEYS = [
     {"name": "BRAVE_API_KEY", "label": "Brave Search (Tìm kiếm web)", "free_note": "brave.com/search/api"},
 ]
 ALLOWED_KEY_NAMES = {k["name"] for k in MANAGED_KEYS}
+POOL_KEY_NAMES = {"SCRAPECREATORS_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"}
+ALLOWED_REGISTERS = {"default", "exec", "dev", "creator", "eli5"}
 ALLOWED_SOURCES = {"tiktok", "youtube", "reddit", "instagram", "hackernews", "polymarket", "github", "threads", "pinterest"}
 
 JOBS: dict[str, dict] = {}
@@ -46,6 +49,7 @@ JOBS_LOCK = threading.Lock()
 USAGE_LOCK = threading.Lock()
 WATCHLIST_LOCK = threading.Lock()
 BOOKMARKS_LOCK = threading.Lock()
+KEY_POOL_LOCK = threading.Lock()
 
 
 def find_engine_script() -> Path:
@@ -175,6 +179,64 @@ def save_bookmarks(items: list[dict]) -> None:
         BOOKMARKS_FILE.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def load_key_pool() -> dict[str, list[str]]:
+    with KEY_POOL_LOCK:
+        if KEY_POOL_FILE.is_file():
+            try:
+                data = json.loads(KEY_POOL_FILE.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return {k: [str(v) for v in vals if str(v).strip()] for k, vals in data.items() if k in POOL_KEY_NAMES and isinstance(vals, list)}
+            except Exception:
+                pass
+        return {k: [] for k in POOL_KEY_NAMES}
+
+
+def save_key_pool(pool: dict[str, list[str]]) -> None:
+    with KEY_POOL_LOCK:
+        KEY_POOL_FILE.write_text(json.dumps(pool, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def get_masked_key_pool() -> dict[str, list[dict]]:
+    pool = load_key_pool()
+    env_map = read_env_dict()
+    out: dict[str, list[dict]] = {}
+    for k in sorted(POOL_KEY_NAMES):
+        active_val = env_map.get(k, "")
+        vals = pool.get(k, [])
+        out[k] = [
+            {"index": i, "masked": mask_secret(v), "active": bool(active_val and v == active_val)}
+            for i, v in enumerate(vals)
+        ]
+    return out
+
+
+def rotate_scrapecreators_key(log_cb=None) -> str | None:
+    pool = load_key_pool()
+    candidates = pool.get("SCRAPECREATORS_API_KEY", [])
+    if not candidates:
+        return None
+    env_map = read_env_dict()
+    current = env_map.get("SCRAPECREATORS_API_KEY", "")
+    next_key = None
+    if current in candidates:
+        idx = candidates.index(current)
+        if idx + 1 < len(candidates):
+            next_key = candidates[idx + 1]
+    else:
+        next_key = candidates[0]
+    if not next_key or next_key == current:
+        return None
+    upsert_env_key("SCRAPECREATORS_API_KEY", next_key)
+    usage = load_usage()
+    usage["scrapecreators_runs"] = 0
+    usage["scrapecreators_exhausted"] = False
+    usage["last_key_mask"] = mask_secret(next_key)
+    save_usage(usage)
+    if log_cb:
+        log_cb(f"🔄 Key ScrapeCreators hết credit — tự động chuyển sang key dự phòng ({mask_secret(next_key)}) và thử lại...")
+    return next_key
+
+
 def save_rich_history(job_payload: dict) -> str:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     rich_id = f"{int(time.time())}-{uuid.uuid4().hex[:6]}"
@@ -208,19 +270,29 @@ def _http_post_json(url: str, headers: dict[str, str], payload: dict, timeout: i
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
-def generate_ai_summary(topic: str, report_or_pair: dict, is_comparison: bool = False) -> dict:
+def generate_ai_summary(topic: str, report_or_pair: dict, is_comparison: bool = False, register: str = "default") -> dict:
     env_map = read_env_dict()
-    gemini_key = env_map.get("GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY", "")
-    openai_key = env_map.get("OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY", "")
+    pool = load_key_pool()
+    has_gem = bool(env_map.get("GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY") or pool.get("GEMINI_API_KEY"))
+    has_oai = bool(env_map.get("OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY") or pool.get("OPENAI_API_KEY"))
 
-    if not gemini_key and not openai_key:
+    if not has_gem and not has_oai:
         return {"available": False, "provider": None, "text": ""}
+
+    reg_hints = {
+        "exec": "Viết theo phong cách báo cáo cho Giám đốc (Executive): đi thẳng vào kết luận quyết định, con số quy mô và tác động kinh doanh.",
+        "creator": "Viết theo phong cách Nhà sáng tạo nội dung (Creator): nổi bật các góc nhìn gây tranh cãi, câu nói viral và ý tưởng làm video/bài viết.",
+        "dev": "Viết theo phong cách Kỹ sư công nghệ (Dev): ưu tiên chi tiết kỹ thuật, công cụ, so sánh hiệu năng, lỗi thực tế và kiến trúc.",
+        "eli5": "Viết cực kỳ dễ hiểu như giải thích cho người mới hoàn toàn (ELI5): câu ngắn, tránh thuật ngữ khó, có ví dụ gần gũi.",
+        "default": "Viết ngắn gọn, cân bằng, dễ quét trong 10 giây.",
+    }
+    style_note = reg_hints.get(register, reg_hints["default"])
 
     if is_comparison:
         a_rep = report_or_pair.get("a") or {}
         b_rep = report_or_pair.get("b") or {}
         prompt = (
-            f"Bạn là chuyên gia phân tích xu hướng. Hãy so sánh ngắn gọn bằng tiếng Việt hai chủ đề trong 30 ngày qua:\n"
+            f"Bạn là chuyên gia phân tích xu hướng. {style_note}\nHãy so sánh ngắn gọn bằng tiếng Việt hai chủ đề:\n"
             f"A: {a_rep.get('query', '')} ({len(a_rep.get('results', []))} kết quả)\n"
             f"Clusters A: {json.dumps((a_rep.get('clusters') or [])[:5], ensure_ascii=False)}\n\n"
             f"B: {b_rep.get('query', '')} ({len(b_rep.get('results', []))} kết quả)\n"
@@ -240,8 +312,9 @@ def generate_ai_summary(topic: str, report_or_pair: dict, is_comparison: bool = 
             for r in results
         ]
         prompt = (
-            f"Bạn là chuyên gia tổng hợp xu hướng cộng đồng. Dựa vào dữ liệu 30 ngày qua về chủ đề '{topic}', "
-            f"hãy viết bản tóm tắt tiếng Việt ngắn gọn, dễ đọc gồm 4-5 gạch đầu dòng (mỗi ý nêu rõ xu hướng/con số/nguồn nếu có) "
+            f"Bạn là chuyên gia tổng hợp xu hướng cộng đồng. {style_note}\n"
+            f"Dựa vào dữ liệu về chủ đề '{topic}', "
+            f"hãy viết bản tóm tắt tiếng Việt gồm 4-5 gạch đầu dòng (mỗi ý nêu rõ xu hướng/con số/nguồn nếu có) "
             f"và 1 câu kết luận tổng quan.\n\n"
             f"Clusters: {json.dumps(clusters, ensure_ascii=False)}\n"
             f"Top items: {json.dumps(compact_items, ensure_ascii=False)}"
@@ -255,22 +328,33 @@ def generate_ai_summary(topic: str, report_or_pair: dict, is_comparison: bool = 
 
 def _call_llm_text(prompt: str) -> tuple[str | None, str | None]:
     env_map = read_env_dict()
-    gemini_key = env_map.get("GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY", "")
-    openai_key = env_map.get("OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY", "")
-    if gemini_key:
+    pool = load_key_pool()
+
+    gemini_keys: list[str] = []
+    for k in [env_map.get("GEMINI_API_KEY", ""), os.environ.get("GEMINI_API_KEY", ""), *pool.get("GEMINI_API_KEY", [])]:
+        if k and k not in gemini_keys:
+            gemini_keys.append(k)
+
+    for gkey in gemini_keys:
         try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gkey}"
             resp = _http_post_json(url, {}, {"contents": [{"parts": [{"text": prompt}]}]}, timeout=30)
             text = resp.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
             if text:
                 return text, "Gemini"
         except Exception:
-            pass
-    if openai_key:
+            continue
+
+    openai_keys: list[str] = []
+    for k in [env_map.get("OPENAI_API_KEY", ""), os.environ.get("OPENAI_API_KEY", ""), *pool.get("OPENAI_API_KEY", [])]:
+        if k and k not in openai_keys:
+            openai_keys.append(k)
+
+    for okey in openai_keys:
         try:
             resp = _http_post_json(
                 "https://api.openai.com/v1/chat/completions",
-                {"Authorization": f"Bearer {openai_key}"},
+                {"Authorization": f"Bearer {okey}"},
                 {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": prompt}], "temperature": 0.3},
                 timeout=30,
             )
@@ -278,7 +362,7 @@ def _call_llm_text(prompt: str) -> tuple[str | None, str | None]:
             if text:
                 return text, "OpenAI"
         except Exception:
-            pass
+            continue
     return None, None
 
 
@@ -679,6 +763,123 @@ def run_diagnose() -> dict:
     return json.loads(proc.stdout)
 
 
+def run_doctor(live: bool = False) -> dict:
+    script = find_engine_script()
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    args = [sys.executable, str(script), "doctor", "--probe" if live else "--cached", "--json"]
+    proc = subprocess.run(
+        args,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        timeout=45 if live else 20,
+    )
+    if not proc.stdout.strip():
+        raise RuntimeError(proc.stderr.strip() or "Doctor failed")
+    return json.loads(proc.stdout)
+
+
+def check_corpus_dir(raw_path: str) -> dict:
+    p = Path(raw_path.strip()).expanduser()
+    if not raw_path.strip() or not p.is_dir():
+        return {"valid": False, "path": raw_path, "files": 0, "error": "Thư mục không tồn tại"}
+    exts = {".md", ".txt", ".pdf"}
+    count = 0
+    for f in p.rglob("*"):
+        if f.is_file() and f.suffix.lower() in exts:
+            count += 1
+            if count >= 500:
+                break
+    return {"valid": True, "path": str(p.resolve()), "files": count}
+
+
+def compute_history_diff(old_id: str, new_id: str) -> dict:
+    old_path = (CACHE_DIR / f"{old_id}.json").resolve()
+    new_path = (CACHE_DIR / f"{new_id}.json").resolve()
+    if (
+        CACHE_DIR.resolve() not in old_path.parents
+        or CACHE_DIR.resolve() not in new_path.parents
+        or not old_path.is_file()
+        or not new_path.is_file()
+    ):
+        raise FileNotFoundError("Không tìm thấy 1 trong 2 báo cáo cần so sánh")
+
+    old_rec = json.loads(old_path.read_text(encoding="utf-8"))
+    new_rec = json.loads(new_path.read_text(encoding="utf-8"))
+
+    old_data = old_rec.get("data") or {}
+    new_data = new_rec.get("data") or {}
+    old_res = old_data.get("results") or []
+    new_res = new_data.get("results") or []
+    old_clusters = old_data.get("clusters") or []
+    new_clusters = new_data.get("clusters") or []
+
+    old_ins = old_rec.get("insights") or analyze_sentiment_and_insights(old_rec.get("topic", ""), old_data, old_rec.get("quotes") or [])
+    new_ins = new_rec.get("insights") or analyze_sentiment_and_insights(new_rec.get("topic", ""), new_data, new_rec.get("quotes") or [])
+
+    def sum_metrics(items: list[dict]) -> dict:
+        views = sum(int((r.get("engagement") or {}).get("views") or 0) for r in items)
+        likes = sum(int((r.get("engagement") or {}).get("likes") or (r.get("engagement") or {}).get("score") or (r.get("engagement") or {}).get("points") or 0) for r in items)
+        return {"count": len(items), "views": views, "likes": likes}
+
+    m_old = sum_metrics(old_res)
+    m_new = sum_metrics(new_res)
+
+    old_urls = {r.get("url") for r in old_res if r.get("url")}
+    old_titles_norm = {re.sub(r"\W+", "", (c.get("title") or "").lower())[:36] for c in old_clusters}
+    new_titles_norm = {re.sub(r"\W+", "", (c.get("title") or "").lower())[:36] for c in new_clusters}
+
+    emerging_clusters = [
+        c for c in new_clusters
+        if re.sub(r"\W+", "", (c.get("title") or "").lower())[:36] not in old_titles_norm
+    ][:6]
+    faded_clusters = [
+        c for c in old_clusters
+        if re.sub(r"\W+", "", (c.get("title") or "").lower())[:36] not in new_titles_norm
+    ][:6]
+    new_items = [r for r in new_res if r.get("url") not in old_urls][:8]
+
+    prompt = (
+        f"So sánh biến động giữa 2 thời điểm cho chủ đề '{new_rec.get('topic','')}' bằng tiếng Việt (3-4 gạch đầu dòng ngắn):\n"
+        f"Cũ ({old_rec.get('created_at')}): cảm xúc {old_ins.get('verdict')} (tích cực {old_ins.get('positive_pct')}%, tiêu cực {old_ins.get('negative_pct')}%), cụm: {[c.get('title') for c in old_clusters[:4]]}\n"
+        f"Mới ({new_rec.get('created_at')}): cảm xúc {new_ins.get('verdict')} (tích cực {new_ins.get('positive_pct')}%, tiêu cực {new_ins.get('negative_pct')}%), cụm: {[c.get('title') for c in new_clusters[:4]]}\n"
+        f"Chỉ ra rõ điểm mới nổi bật nhất và hướng dịch chuyển tâm lý cộng đồng."
+    )
+    ai_text, ai_provider = _call_llm_text(prompt)
+
+    return {
+        "old": {
+            "rich_id": old_id,
+            "topic": old_rec.get("topic", ""),
+            "created_at": old_rec.get("created_at", 0),
+            "metrics": m_old,
+            "insights": old_ins,
+        },
+        "new": {
+            "rich_id": new_id,
+            "topic": new_rec.get("topic", ""),
+            "created_at": new_rec.get("created_at", 0),
+            "metrics": m_new,
+            "insights": new_ins,
+        },
+        "deltas": {
+            "count": m_new["count"] - m_old["count"],
+            "views": m_new["views"] - m_old["views"],
+            "likes": m_new["likes"] - m_old["likes"],
+            "positive_pct": int(new_ins.get("positive_pct", 0)) - int(old_ins.get("positive_pct", 0)),
+            "negative_pct": int(new_ins.get("negative_pct", 0)) - int(old_ins.get("negative_pct", 0)),
+        },
+        "emerging_clusters": emerging_clusters,
+        "faded_clusters": faded_clusters,
+        "new_items": new_items,
+        "ai_summary": {"available": bool(ai_text), "provider": ai_provider, "text": ai_text or ""},
+    }
+
+
 def extract_quotes_from_saved_md(started_at: float) -> list[dict]:
     if not SAVE_DIR.is_dir():
         return []
@@ -726,7 +927,7 @@ def _is_cancelled(job_id: str) -> bool:
         return bool(job and job.get("cancelled"))
 
 
-def execute_engine_command(job_id: str, args: list[str], log_cb) -> tuple[dict, bool]:
+def execute_engine_command(job_id: str, args: list[str], log_cb, allow_retry: bool = True) -> tuple[dict, bool]:
     script = find_engine_script()
     SAVE_DIR.mkdir(parents=True, exist_ok=True)
     cmd = [sys.executable, str(script), *args]
@@ -773,6 +974,8 @@ def execute_engine_command(job_id: str, args: list[str], log_cb) -> tuple[dict, 
     )
 
     if proc.returncode != 0:
+        if exhausted and allow_retry and rotate_scrapecreators_key(log_cb):
+            return execute_engine_command(job_id, args, log_cb, allow_retry=False)
         tail = "\n".join(collected_logs[-5:]) if collected_logs else ""
         record_run_usage(exhausted)
         raise RuntimeError(f"Engine thoát với mã {proc.returncode}. {tail}".strip())
@@ -781,11 +984,24 @@ def execute_engine_command(job_id: str, args: list[str], log_cb) -> tuple[dict, 
     src_status = data.get("source_status") or {}
     if any(v == "payment-required" for v in src_status.values()):
         exhausted = True
+    if exhausted and allow_retry and rotate_scrapecreators_key(log_cb):
+        return execute_engine_command(job_id, args, log_cb, allow_retry=False)
     record_run_usage(exhausted)
     return data, exhausted
 
 
-def build_research_args(topic: str, depth: str, sources: list[str] | None = None) -> list[str]:
+def build_research_args(
+    topic: str,
+    depth: str,
+    sources: list[str] | None = None,
+    *,
+    days: int = 30,
+    register: str = "default",
+    corpus_dir: str = "",
+    hiring_signals: bool = False,
+    competitors: int = 0,
+    competitors_list: str = "",
+) -> list[str]:
     args = [
         topic,
         "--emit=json",
@@ -798,6 +1014,20 @@ def build_research_args(topic: str, depth: str, sources: list[str] | None = None
         args.append("--quick")
     elif depth == "deep":
         args.append("--deep")
+    if days in {7, 14, 30, 90} and days != 30:
+        args.extend(["--days", str(days)])
+    if register in ALLOWED_REGISTERS and register != "default":
+        args.extend(["--register", register])
+    if corpus_dir:
+        p = Path(corpus_dir.strip()).expanduser()
+        if p.is_dir():
+            args.extend(["--corpus", str(p.resolve())])
+    if hiring_signals:
+        args.append("--hiring-signals")
+    if competitors_list.strip():
+        args.extend(["--competitors-list", competitors_list.strip()])
+    elif competitors and 1 <= competitors <= 4:
+        args.extend(["--competitors", str(competitors)])
     if sources:
         clean = [s for s in sources if s in ALLOWED_SOURCES]
         if clean:
@@ -815,17 +1045,25 @@ def append_job_log(job_id: str, line: str) -> None:
             job["logs"] = job["logs"][-140:]
 
 
-def run_research_worker(job_id: str, topic: str, depth: str, sources: list[str] | None) -> None:
+def run_research_worker(
+    job_id: str,
+    topic: str,
+    depth: str,
+    sources: list[str] | None,
+    days: int = 30,
+    register: str = "default",
+    corpus_dir: str = "",
+) -> None:
     try:
         started_at = JOBS[job_id]["started_at"]
         data, exhausted = execute_engine_command(
             job_id,
-            build_research_args(topic, depth, sources),
+            build_research_args(topic, depth, sources, days=days, register=register, corpus_dir=corpus_dir),
             lambda l: append_job_log(job_id, l),
         )
         append_job_log(job_id, "Đang tạo tóm tắt tiếng Việt (nếu có AI key)...")
         quotes = extract_quotes_from_saved_md(started_at)
-        ai_summary = generate_ai_summary(topic, data, is_comparison=False)
+        ai_summary = generate_ai_summary(topic, data, is_comparison=False, register=register)
         insights = analyze_sentiment_and_insights(topic, data, quotes)
         update_watchlist_stats(topic, len(data.get("results") or []))
         elapsed = round(time.time() - started_at, 1)
@@ -852,20 +1090,95 @@ def run_research_worker(job_id: str, topic: str, depth: str, sources: list[str] 
                 job["error"] = str(exc)
 
 
-def run_compare_worker(job_id: str, topic_a: str, topic_b: str, depth: str, sources: list[str] | None) -> None:
+def run_company_worker(
+    job_id: str,
+    company: str,
+    depth: str,
+    days: int,
+    register: str,
+    hiring_signals: bool,
+    with_competitors: bool,
+    competitors_list: str,
+) -> None:
+    try:
+        started_at = JOBS[job_id]["started_at"]
+        data, exhausted = execute_engine_command(
+            job_id,
+            build_research_args(
+                company,
+                depth,
+                None,
+                days=days,
+                register=register,
+                hiring_signals=hiring_signals,
+                competitors=2 if (with_competitors and not competitors_list) else 0,
+                competitors_list=competitors_list if with_competitors else "",
+            ),
+            lambda l: append_job_log(job_id, l),
+        )
+        quotes = extract_quotes_from_saved_md(started_at)
+        if data.get("comparison") and isinstance(data.get("results"), list):
+            # Multi-competitor comparison payload from --competitors
+            entities = data.get("results") or []
+            primary_rep = (entities[0].get("report") if entities else {}) or {}
+            ai_summary = generate_ai_summary(
+                f"{company} & đối thủ",
+                {"a": primary_rep, "b": (entities[1].get("report") if len(entities) > 1 else {}) or {}},
+                is_comparison=True,
+                register=register,
+            )
+            insights = analyze_sentiment_and_insights(company, primary_rep, quotes)
+            mode_out = "company_competitors"
+        else:
+            ai_summary = generate_ai_summary(company, data, is_comparison=False, register=register)
+            insights = analyze_sentiment_and_insights(company, data, quotes)
+            mode_out = "single"
+        elapsed = round(time.time() - started_at, 1)
+        with JOBS_LOCK:
+            job = JOBS[job_id]
+            job["mode"] = mode_out
+            job["finished_at"] = time.time()
+            job["data"] = data
+            job["ai_summary"] = ai_summary
+            job["insights"] = insights
+            job["quotes"] = quotes
+            job["api_warning"] = exhausted
+            job["elapsed_seconds"] = elapsed
+            job["rich_id"] = save_rich_history(job)
+            job["status"] = "done"
+    except Exception as exc:
+        with JOBS_LOCK:
+            job = JOBS[job_id]
+            job["finished_at"] = time.time()
+            if job.get("cancelled"):
+                job["status"] = "cancelled"
+            else:
+                job["status"] = "error"
+                job["error"] = str(exc)
+
+
+def run_compare_worker(
+    job_id: str,
+    topic_a: str,
+    topic_b: str,
+    depth: str,
+    sources: list[str] | None,
+    days: int = 30,
+    register: str = "default",
+) -> None:
     try:
         started_at = JOBS[job_id]["started_at"]
         with ThreadPoolExecutor(max_workers=2) as pool:
             fut_a = pool.submit(
                 execute_engine_command,
                 job_id,
-                build_research_args(topic_a, depth, sources),
+                build_research_args(topic_a, depth, sources, days=days, register=register),
                 lambda l: append_job_log(job_id, f"[A] {l}"),
             )
             fut_b = pool.submit(
                 execute_engine_command,
                 job_id,
-                build_research_args(topic_b, depth, sources),
+                build_research_args(topic_b, depth, sources, days=days, register=register),
                 lambda l: append_job_log(job_id, f"[B] {l}"),
             )
             data_a, exh_a = fut_a.result()
@@ -873,7 +1186,7 @@ def run_compare_worker(job_id: str, topic_a: str, topic_b: str, depth: str, sour
 
         pair = {"a": data_a, "b": data_b}
         append_job_log(job_id, "Đang tạo phân tích so sánh...")
-        ai_summary = generate_ai_summary(f"{topic_a} vs {topic_b}", pair, is_comparison=True)
+        ai_summary = generate_ai_summary(f"{topic_a} vs {topic_b}", pair, is_comparison=True, register=register)
         elapsed = round(time.time() - started_at, 1)
 
         with JOBS_LOCK:
@@ -1152,7 +1465,15 @@ class AppHandler(BaseHTTPRequestHandler):
                         "masked": mask_secret(raw_val),
                     }
                 )
-            self._send_json({"keys": keys_info, "usage": usage})
+            self._send_json({"keys": keys_info, "usage": usage, "pool": get_masked_key_pool()})
+            return
+
+        if path == "/api/doctor":
+            live = "live=1" in (parsed.query or "")
+            try:
+                self._send_json(run_doctor(live=live))
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=500)
             return
 
         if path == "/api/watchlist":
@@ -1298,6 +1619,18 @@ class AppHandler(BaseHTTPRequestHandler):
             save_bookmarks(items)
             self._send_json({"items": items})
             return
+        if parsed.path.startswith("/api/key-pool/"):
+            rest = parsed.path[len("/api/key-pool/"):].split("/")
+            if len(rest) == 2 and rest[0] in POOL_KEY_NAMES and rest[1].isdigit():
+                pool = load_key_pool()
+                idx = int(rest[1])
+                vals = pool.get(rest[0], [])
+                if 0 <= idx < len(vals):
+                    vals.pop(idx)
+                    pool[rest[0]] = vals
+                    save_key_pool(pool)
+                self._send_json({"pool": get_masked_key_pool()})
+                return
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
@@ -1509,11 +1842,107 @@ class AppHandler(BaseHTTPRequestHandler):
             self._send_json({"job_id": job_id}, status=202)
             return
 
+        if parsed.path == "/api/check-dir":
+            self._send_json(check_corpus_dir(str(body.get("path", ""))))
+            return
+
+        if parsed.path == "/api/history/diff":
+            old_id = str(body.get("old_id", "")).strip()
+            new_id = str(body.get("new_id", "")).strip()
+            if not old_id or not new_id or old_id == new_id:
+                self._send_json({"error": "Vui lòng chọn 2 báo cáo khác nhau để so sánh biến động"}, status=400)
+                return
+            try:
+                self._send_json(compute_history_diff(old_id, new_id))
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=400)
+            return
+
+        if parsed.path == "/api/key-pool":
+            key_name = str(body.get("key_name", "")).strip()
+            action = str(body.get("action", "add")).strip()
+            if key_name not in POOL_KEY_NAMES:
+                self._send_json({"error": "Key này không hỗ trợ kho xoay vòng"}, status=400)
+                return
+            pool = load_key_pool()
+            vals = pool.get(key_name, [])
+            if action == "activate":
+                idx = int(body.get("index", -1))
+                if 0 <= idx < len(vals):
+                    chosen = vals[idx]
+                    upsert_env_key(key_name, chosen)
+                    if key_name == "SCRAPECREATORS_API_KEY":
+                        usage = load_usage()
+                        usage["scrapecreators_runs"] = 0
+                        usage["scrapecreators_exhausted"] = False
+                        usage["last_key_mask"] = mask_secret(chosen)
+                        save_usage(usage)
+                    self._send_json({"ok": True, "pool": get_masked_key_pool()})
+                    return
+                self._send_json({"error": "Không tìm thấy key trong kho"}, status=404)
+                return
+            key_value = str(body.get("key_value", "")).strip()
+            if not key_value:
+                self._send_json({"error": "Vui lòng nhập API key dự phòng"}, status=400)
+                return
+            env_map = read_env_dict()
+            cur = env_map.get(key_name, "")
+            if cur and cur not in vals:
+                vals.insert(0, cur)
+            if key_value not in vals:
+                vals.append(key_value)
+            pool[key_name] = vals
+            save_key_pool(pool)
+            self._send_json({"ok": True, "pool": get_masked_key_pool()})
+            return
+
+        if parsed.path == "/api/company":
+            company = str(body.get("company", "")).strip()
+            depth = str(body.get("depth", "default")).strip().lower()
+            days = int(body.get("days", 30) or 30)
+            register = str(body.get("register", "default")).strip().lower()
+            hiring_signals = bool(body.get("hiring_signals", True))
+            with_competitors = bool(body.get("with_competitors", False))
+            competitors_list = str(body.get("competitors_list", "")).strip()
+            if not company:
+                self._send_json({"error": "Vui lòng nhập tên công ty hoặc thương hiệu"}, status=400)
+                return
+            if depth not in {"quick", "default", "deep"}:
+                depth = "default"
+            job_id = uuid.uuid4().hex[:12]
+            label = f"{company} & đối thủ" if with_competitors else company
+            with JOBS_LOCK:
+                JOBS[job_id] = {
+                    "id": job_id,
+                    "mode": "single",
+                    "topic": label,
+                    "depth": depth,
+                    "status": "running",
+                    "logs": [f"Đang phân tích doanh nghiệp: {label}"],
+                    "data": None,
+                    "ai_summary": None,
+                    "error": None,
+                    "api_warning": False,
+                    "cancelled": False,
+                    "procs": [],
+                    "started_at": time.time(),
+                    "finished_at": None,
+                }
+            threading.Thread(
+                target=run_company_worker,
+                args=(job_id, company, depth, days, register, hiring_signals, with_competitors, competitors_list),
+                daemon=True,
+            ).start()
+            self._send_json({"job_id": job_id}, status=202)
+            return
+
         if parsed.path == "/api/compare":
             topic_a = str(body.get("topic_a", "")).strip()
             topic_b = str(body.get("topic_b", "")).strip()
             depth = str(body.get("depth", "default")).strip().lower()
             sources = body.get("sources") or None
+            days = int(body.get("days", 30) or 30)
+            register = str(body.get("register", "default")).strip().lower()
             if not topic_a or not topic_b:
                 self._send_json({"error": "Vui lòng nhập đủ cả Chủ đề A và Chủ đề B"}, status=400)
                 return
@@ -1540,7 +1969,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 }
             threading.Thread(
                 target=run_compare_worker,
-                args=(job_id, topic_a, topic_b, depth, sources),
+                args=(job_id, topic_a, topic_b, depth, sources, days, register),
                 daemon=True,
             ).start()
             self._send_json({"job_id": job_id}, status=202)
@@ -1550,6 +1979,9 @@ class AppHandler(BaseHTTPRequestHandler):
             topic = str(body.get("topic", "")).strip()
             depth = str(body.get("depth", "default")).strip().lower()
             sources = body.get("sources") or None
+            days = int(body.get("days", 30) or 30)
+            register = str(body.get("register", "default")).strip().lower()
+            corpus_dir = str(body.get("corpus_dir", "")).strip()
             if not topic:
                 self._send_json({"error": "Vui lòng nhập chủ đề cần nghiên cứu"}, status=400)
                 return
@@ -1577,7 +2009,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
             threading.Thread(
                 target=run_research_worker,
-                args=(job_id, topic, depth, sources),
+                args=(job_id, topic, depth, sources, days, register, corpus_dir),
                 daemon=True,
             ).start()
             self._send_json({"job_id": job_id}, status=202)

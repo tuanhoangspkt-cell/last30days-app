@@ -2,6 +2,7 @@
 usage.json
 watchlist.json
 bookmarks.json
+key_pool.json
 .env
 *.env
 

@@ -4,7 +4,8 @@
 
 ## Tính năng chính
 
-- **3 chế độ nghiên cứu:** Chủ đề đơn, **So sánh A vs B** (chạy song song), và **Đang hot 30 ngày** (`--discover`).
+- **4 chế độ nghiên cứu:** Chủ đề đơn, **So sánh A vs B** (chạy song song), **Doanh nghiệp** (quét tín hiệu tuyển dụng/bằng sáng chế `--hiring-signals` & tự tìm đối thủ `--competitors`), và **Đang hot 30 ngày** (`--discover`).
+- **Tùy chọn nâng cao linh hoạt:** Chọn khung thời gian (`7 / 14 / 30 / 90 ngày`), chọn góc nhìn báo cáo (`Cân bằng / Giám đốc / Creator / Kỹ thuật / ELI5`), và kết hợp thư mục tài liệu cá nhân cục bộ (`--corpus`).
 - **Giao diện tạp chí hiện đại (Sáng / Tối):** Sử dụng **Lucide Icons**, **Marked + DOMPurify**, font **Be Vietnam Pro & Newsreader**, hỗ trợ phím tắt `Ctrl+K` và `Esc`.
 - **Phân tích trực quan:**
   - Hộp **Đọc trong 10 giây** (hỗ trợ tóm tắt AI tiếng Việt qua Gemini hoặc OpenAI).
@@ -13,7 +14,10 @@
   - **Trích dẫn cộng đồng** (Pull Quotes) và phân tách tab rõ ràng (*Tổng quan, Video, Thảo luận, Tất cả nguồn, Content Studio*).
 - **Content Studio 1-click:** Biến báo cáo thành bài Facebook/LinkedIn, kịch bản TikTok 60s, hoặc Email điểm tin.
 - **Hỏi đáp tiếp (Follow-up Q&A):** Đặt câu hỏi sâu hơn trên dữ liệu vừa tìm được mà không tốn thêm credit.
-- **Tiện ích quản lý:** Dịch nhanh sang tiếng Việt, Lọc & Sắp xếp, Tủ bài hay (**Bookmark**), **Watchlist** kèm lịch chạy tự động mỗi sáng (Windows Task Scheduler), **Lịch sử báo cáo** giao diện đẹp, Xuất **HTML / PDF**, và **Quản lý API Key** có cảnh báo hết credit.
+- **So sánh biến động theo thời gian (Snapshot Diff):** So sánh 2 báo cáo trong Lịch sử để thấy ngay thay đổi cảm xúc cộng đồng, chủ đề mới nổi lên và chủ đề đã hạ nhiệt.
+- **Bác sĩ chẩn đoán nguồn (`Doctor`):** Xem trực quan tình trạng 31 nguồn dữ liệu kèm hướng dẫn khắc phục và nút kiểm tra trực tiếp (`--probe`).
+- **Kho API Key dự phòng tự xoay vòng (Auto-Failover):** Lưu nhiều key ScrapeCreators / Gemini / OpenAI và tự động chuyển key kế tiếp khi gặp lỗi hết credit (`HTTP 402`).
+- **Tiện ích quản lý:** Dịch nhanh sang tiếng Việt, Lọc & Sắp xếp, Tủ bài hay (**Bookmark**), **Watchlist** kèm lịch chạy tự động mỗi sáng (Windows Task Scheduler), **Lịch sử báo cáo** giao diện đẹp, Xuất **HTML / PDF**.
 
 ## Yêu cầu
 

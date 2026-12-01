@@ -1657,3 +1657,149 @@ body.dark .source-polymarket { color: #34d399; }
   .container { margin: 0; max-width: 100%; padding: 0; }
   .brief-card, .story-card, .item-card, .sentiment-card, .insight-pill-card { box-shadow: none; }
 }
+
+/* New Controls: Doctor Trigger, Company Flags, Advanced Options, Key Pool, Diff View */
+.health-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-soft);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.health-trigger:hover { border-color: var(--primary); color: var(--primary); }
+
+.company-panel { display: flex; flex-direction: column; gap: 10px; }
+.company-flags-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.toggle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-soft);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 12px;
+  cursor: pointer;
+}
+.toggle-chip input { accent-color: var(--primary); }
+
+.adv-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+.adv-toggle-btn svg.lucide { width: 13px; height: 13px; }
+.adv-toggle-btn:hover, .adv-toggle-btn.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.advanced-options {
+  margin-top: 10px;
+  padding: 12px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+}
+
+.adv-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.adv-corpus { flex: 1; min-width: 260px; }
+
+.mini-select, .mini-input {
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+.mini-input { flex: 1; min-width: 170px; }
+.mini-select:focus, .mini-input:focus { border-color: var(--primary); }
+
+.diff-toolbar {
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pool-section {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+
+.doc-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+.doc-working { background: var(--emerald-soft); color: var(--emerald); }
+.doc-warn { background: var(--amber-soft); color: var(--amber); }
+.doc-error { background: var(--rose-soft); color: var(--rose); }
+.doc-off { background: var(--surface-subtle); color: var(--muted); }
+
+.delta-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.delta-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
+  box-shadow: var(--shadow-sm);
+}
+.delta-val {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.delta-up { color: var(--emerald); }
+.delta-down { color: var(--rose); }
+
+@media (max-width: 760px) {
+  .delta-grid { grid-template-columns: 1fr; }
+  .health-trigger { display: none; }
+}

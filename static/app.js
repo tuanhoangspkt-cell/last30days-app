@@ -33,16 +33,50 @@ const themeToggleBtn = $("themeToggleBtn");
 const searchForm = $("searchForm");
 const singleInputRow = $("singleInputRow");
 const compareInputRow = $("compareInputRow");
+const companyInputRow = $("companyInputRow");
 const trendingInputRow = $("trendingInputRow");
 const sourcePickerRow = $("sourcePickerRow");
 
 const topicInput = $("topicInput");
 const topicAInput = $("topicAInput");
 const topicBInput = $("topicBInput");
+const companyInput = $("companyInput");
+const companyHiringCheck = $("companyHiringCheck");
+const companyCompCheck = $("companyCompCheck");
+const companyCompListInput = $("companyCompListInput");
 const trendingDomainInput = $("trendingDomainInput");
 const submitBtn = $("submitBtn");
 const compareSubmitBtn = $("compareSubmitBtn");
+const companySubmitBtn = $("companySubmitBtn");
 const trendingSubmitBtn = $("trendingSubmitBtn");
+
+const toggleAdvancedBtn = $("toggleAdvancedBtn");
+const advancedOptionsRow = $("advancedOptionsRow");
+const daysSelect = $("daysSelect");
+const registerSelect = $("registerSelect");
+const corpusDirInput = $("corpusDirInput");
+const checkCorpusBtn = $("checkCorpusBtn");
+const corpusStatus = $("corpusStatus");
+
+const diffResultsContainer = $("diffResultsContainer");
+const competitorsResultsContainer = $("competitorsResultsContainer");
+const historyDiffBar = $("historyDiffBar");
+const diffOldSelect = $("diffOldSelect");
+const diffNewSelect = $("diffNewSelect");
+const runDiffBtn = $("runDiffBtn");
+
+const doctorOpenBtn = $("doctorOpenBtn");
+const doctorModal = $("doctorModal");
+const doctorBackdrop = $("doctorBackdrop");
+const closeDoctorBtn = $("closeDoctorBtn");
+const doctorProbeBtn = $("doctorProbeBtn");
+const doctorSummaryBox = $("doctorSummaryBox");
+const doctorSourcesList = $("doctorSourcesList");
+
+const poolKeyNameSelect = $("poolKeyNameSelect");
+const poolKeyValInput = $("poolKeyValInput");
+const addPoolKeyBtn = $("addPoolKeyBtn");
+const keyPoolList = $("keyPoolList");
 
 const homeRecentBlock = $("homeRecentBlock");
 const homeRecentList = $("homeRecentList");
@@ -200,7 +234,7 @@ document.addEventListener("keydown", (e) => {
     topicInput.focus();
     topicInput.select();
   } else if (e.key === "Escape") {
-    [historyModal, apiKeyModal, watchlistModal, bookmarksModal].forEach((m) => m.classList.add("hidden"));
+    [historyModal, apiKeyModal, watchlistModal, bookmarksModal, doctorModal].forEach((m) => m.classList.add("hidden"));
   }
 });
 
@@ -228,10 +262,46 @@ function switchMode(mode) {
   document.querySelectorAll(".seg-tab").forEach((t) => t.classList.toggle("active", t.dataset.mode === mode));
   singleInputRow.classList.toggle("hidden", mode !== "single");
   compareInputRow.classList.toggle("hidden", mode !== "compare");
+  companyInputRow.classList.toggle("hidden", mode !== "company");
   trendingInputRow.classList.toggle("hidden", mode !== "trending");
-  sourcePickerRow.classList.toggle("hidden", mode === "trending");
+  sourcePickerRow.classList.toggle("hidden", mode === "trending" || mode === "company");
 }
 document.querySelectorAll(".seg-tab").forEach((tab) => tab.addEventListener("click", () => switchMode(tab.dataset.mode)));
+
+companyCompCheck.addEventListener("change", () => {
+  companyCompListInput.classList.toggle("hidden", !companyCompCheck.checked);
+});
+
+toggleAdvancedBtn.addEventListener("click", () => {
+  const isHidden = advancedOptionsRow.classList.toggle("hidden");
+  toggleAdvancedBtn.classList.toggle("active", !isHidden);
+});
+
+checkCorpusBtn.addEventListener("click", async () => {
+  const path = corpusDirInput.value.trim();
+  if (!path) {
+    corpusStatus.textContent = "Chưa nhập đường dẫn";
+    return;
+  }
+  corpusStatus.textContent = "Đang kiểm tra...";
+  try {
+    const r = await fetch("/api/check-dir", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    });
+    const d = await r.json();
+    if (d.valid) {
+      corpusStatus.style.color = "var(--emerald)";
+      corpusStatus.textContent = `✓ Tìm thấy ${d.files} file (.md/.txt/.pdf)`;
+    } else {
+      corpusStatus.style.color = "var(--rose)";
+      corpusStatus.textContent = d.error || "Thư mục không hợp lệ";
+    }
+  } catch (err) {
+    corpusStatus.textContent = err.message;
+  }
+});
 
 function switchResultTab(tabName) {
   document.querySelectorAll(".rtab").forEach((t) => t.classList.toggle("active", t.dataset.rtab === tabName));
@@ -273,7 +343,7 @@ async function loadHealth() {
     const data = await res.json();
     if (!data.ok) return;
     const sources = data.available_sources || [];
-    healthBadges.innerHTML = `<span class="health-pill">${sources.length} nguồn sẵn sàng</span>`;
+    healthBadges.textContent = `${sources.length} nguồn sẵn sàng`;
     const usage = data.usage || {};
     if (usage.scrapecreators_exhausted) {
       apiKeyBtn.classList.add("btn-warn");
@@ -337,20 +407,46 @@ document.querySelectorAll(".chip").forEach((btn) => {
   });
 });
 
+function getAdvancedOpts() {
+  return {
+    days: Number(daysSelect ? daysSelect.value : 30) || 30,
+    register: registerSelect ? registerSelect.value : "default",
+    corpus_dir: corpusDirInput ? corpusDirInput.value.trim() : "",
+  };
+}
+
 async function startResearch(topic, depth = currentDepth) {
   switchMode("single");
   topicInput.value = topic;
-  await launchJob("/api/research", { topic, depth, sources: getSelectedSourcesList() }, `Đang tổng hợp: "${topic}"`);
+  const opts = getAdvancedOpts();
+  await launchJob("/api/research", { topic, depth, sources: getSelectedSourcesList(), ...opts }, `Đang tổng hợp: "${topic}"`);
 }
 
 searchForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const sources = getSelectedSourcesList();
+  const opts = getAdvancedOpts();
   if (currentMode === "compare") {
     const topic_a = topicAInput.value.trim();
     const topic_b = topicBInput.value.trim();
     if (!topic_a || !topic_b) return;
-    await launchJob("/api/compare", { topic_a, topic_b, depth: currentDepth, sources }, `Đang so sánh: ${topic_a} vs ${topic_b}`);
+    await launchJob("/api/compare", { topic_a, topic_b, depth: currentDepth, sources, days: opts.days, register: opts.register }, `Đang so sánh: ${topic_a} vs ${topic_b}`);
+  } else if (currentMode === "company") {
+    const company = companyInput.value.trim();
+    if (!company) return;
+    await launchJob(
+      "/api/company",
+      {
+        company,
+        depth: currentDepth,
+        days: opts.days,
+        register: opts.register,
+        hiring_signals: companyHiringCheck.checked,
+        with_competitors: companyCompCheck.checked,
+        competitors_list: companyCompListInput.value.trim(),
+      },
+      `Đang phân tích doanh nghiệp: ${company}`
+    );
   } else if (currentMode === "trending") {
     const domain = trendingDomainInput.value.trim();
     const label = domain ? `Đang quét xu hướng: "${domain}"` : "Đang quét xu hướng hot 30 ngày qua...";
@@ -358,13 +454,14 @@ searchForm.addEventListener("submit", async (e) => {
   } else {
     const topic = topicInput.value.trim();
     if (!topic) return;
-    await launchJob("/api/research", { topic, depth: currentDepth, sources }, `Đang tổng hợp: "${topic}"`);
+    await launchJob("/api/research", { topic, depth: currentDepth, sources, ...opts }, `Đang tổng hợp: "${topic}"`);
   }
 });
 
 function setRunningState(running) {
   submitBtn.disabled = running;
   compareSubmitBtn.disabled = running;
+  companySubmitBtn.disabled = running;
   trendingSubmitBtn.disabled = running;
 }
 
@@ -488,9 +585,13 @@ function displayJob(job) {
   compareResultsContainer.classList.add("hidden");
   trendingResultsContainer.classList.add("hidden");
   batchResultsContainer.classList.add("hidden");
+  diffResultsContainer.classList.add("hidden");
+  competitorsResultsContainer.classList.add("hidden");
 
   if (job.mode === "compare") {
     renderCompareReport(job);
+  } else if (job.mode === "company_competitors") {
+    renderCompanyCompetitors(job);
   } else if (job.mode === "trending") {
     renderTrendingReport(job);
   } else if (job.mode === "watchlist_batch") {
@@ -917,6 +1018,115 @@ function renderBatchReport(job) {
   resultsSection.classList.remove("hidden");
 }
 
+function renderCompanyCompetitors(job) {
+  currentReport = null;
+  competitorsResultsContainer.classList.remove("hidden");
+  pinWatchlistBtn.classList.add("hidden");
+  translateViBtn.classList.add("hidden");
+  followupBox.classList.add("hidden");
+
+  const entities = (job.data && job.data.results) || [];
+  resultTopic.textContent = job.topic;
+  resultMeta.innerHTML = `
+    <span class="pulse-stat"><i data-lucide="building-2"></i><strong>${entities.length}</strong> doanh nghiệp đối chiếu</span>
+    <span class="pulse-stat"><i data-lucide="timer"></i>${job.elapsed_seconds}s</span>
+  `;
+
+  const aiHtml =
+    job.ai_summary && job.ai_summary.available && job.ai_summary.text
+      ? `<section class="brief-card" style="margin-bottom:18px"><div class="card-kicker-row"><span class="kicker-tag"><i data-lucide="building-2"></i> PHÂN TÍCH ĐỐI THỦ</span><span class="provider-pill">${escapeHtml(job.ai_summary.provider || "AI")}</span></div><div class="prose-body">${renderMarkdownSafe(job.ai_summary.text)}</div></section>`
+      : "";
+
+  const colsHtml = entities
+    .map((ent, idx) => {
+      const rep = ent.report || {};
+      const items = rep.results || [];
+      return `
+        <div class="compare-col">
+          <div class="compare-col-header">
+            <div class="article-kicker">${idx === 0 ? "DOANH NGHIỆP CHÍNH" : `ĐỐI THỦ #${idx}`}</div>
+            <h3 style="margin:4px 0 2px">${escapeHtml(ent.entity || rep.query || "")}</h3>
+            <p class="muted">${items.length} kết quả • ${(rep.clusters || []).length} chủ đề</p>
+          </div>
+          ${items.slice(0, 8).map(buildItemCard).join("") || '<div class="item-card"><p class="muted">Không có kết quả.</p></div>'}
+        </div>
+      `;
+    })
+    .join("");
+
+  competitorsResultsContainer.innerHTML = `${aiHtml}<div class="compare-grid">${colsHtml}</div>`;
+  resultsSection.classList.remove("hidden");
+}
+
+function renderDiffReport(diff) {
+  heroSection.classList.add("compact");
+  currentJob = null;
+  currentReport = null;
+  singleResultsContainer.classList.add("hidden");
+  compareResultsContainer.classList.add("hidden");
+  trendingResultsContainer.classList.add("hidden");
+  batchResultsContainer.classList.add("hidden");
+  competitorsResultsContainer.classList.add("hidden");
+  pinWatchlistBtn.classList.add("hidden");
+  translateViBtn.classList.add("hidden");
+  followupBox.classList.add("hidden");
+  diffResultsContainer.classList.remove("hidden");
+
+  const dOld = new Date((diff.old.created_at || 0) * 1000).toLocaleString("vi-VN");
+  const dNew = new Date((diff.new.created_at || 0) * 1000).toLocaleString("vi-VN");
+  resultTopic.textContent = `Biến động: ${diff.new.topic}`;
+  resultMeta.innerHTML = `<span class="pulse-stat"><i data-lucide="git-compare-arrows"></i>${escapeHtml(dOld)} → ${escapeHtml(dNew)}</span>`;
+
+  const fmtDelta = (v, suffix = "") => (v > 0 ? `<span class="delta-up">+${v}${suffix}</span>` : v < 0 ? `<span class="delta-down">${v}${suffix}</span>` : `<span>0${suffix}</span>`);
+  const d = diff.deltas || {};
+
+  const aiHtml =
+    diff.ai_summary && diff.ai_summary.available && diff.ai_summary.text
+      ? `<section class="brief-card" style="margin-bottom:18px"><div class="card-kicker-row"><span class="kicker-tag"><i data-lucide="sparkles"></i> TÓM TẮT BIẾN ĐỘNG</span><span class="provider-pill">${escapeHtml(diff.ai_summary.provider || "AI")}</span></div><div class="prose-body">${renderMarkdownSafe(diff.ai_summary.text)}</div></section>`
+      : "";
+
+  const emergingHtml = (diff.emerging_clusters || []).length
+    ? diff.emerging_clusters.map((c) => `<article class="story-card"><h4 class="story-title">${escapeHtml(c.title)}</h4>${c.summary ? `<p class="muted">${escapeHtml(c.summary)}</p>` : ""}</article>`).join("")
+    : `<div class="item-card"><p class="muted">Chưa ghi nhận cụm chủ đề hoàn toàn mới.</p></div>`;
+
+  const fadedHtml = (diff.faded_clusters || []).length
+    ? diff.faded_clusters.map((c) => `<article class="story-card"><h4 class="story-title">${escapeHtml(c.title)}</h4>${c.summary ? `<p class="muted">${escapeHtml(c.summary)}</p>` : ""}</article>`).join("")
+    : `<div class="item-card"><p class="muted">Các chủ đề cũ vẫn còn đang được bàn luận.</p></div>`;
+
+  diffResultsContainer.innerHTML = `
+    ${aiHtml}
+    <div class="delta-grid">
+      <div class="delta-card">
+        <div class="muted">Số nguồn tin</div>
+        <div class="delta-val">${diff.new.metrics.count} (${fmtDelta(d.count)})</div>
+        <div class="muted">Trước đó: ${diff.old.metrics.count}</div>
+      </div>
+      <div class="delta-card">
+        <div class="muted">Cảm xúc Tích cực</div>
+        <div class="delta-val">${diff.new.insights.positive_pct}% (${fmtDelta(d.positive_pct, "%")})</div>
+        <div class="muted">${escapeHtml(diff.old.insights.verdict)} → ${escapeHtml(diff.new.insights.verdict)}</div>
+      </div>
+      <div class="delta-card">
+        <div class="muted">Cảm xúc Lo ngại</div>
+        <div class="delta-val">${diff.new.insights.negative_pct}% (${fmtDelta(d.negative_pct, "%")})</div>
+        <div class="muted">Trước đó: ${diff.old.insights.negative_pct}%</div>
+      </div>
+    </div>
+    <div class="compare-grid">
+      <div class="compare-col">
+        <div class="section-heading"><i data-lucide="trending-up"></i><h2>Chủ đề mới nổi lên</h2></div>
+        ${emergingHtml}
+      </div>
+      <div class="compare-col">
+        <div class="section-heading"><i data-lucide="trending-down"></i><h2>Chủ đề đã hạ nhiệt</h2></div>
+        ${fadedHtml}
+      </div>
+    </div>
+  `;
+  resultsSection.classList.remove("hidden");
+  refreshIcons();
+}
+
 function renderFilters(results) {
   const counts = {};
   results.forEach((r) => { counts[r.source] = (counts[r.source] || 0) + 1; });
@@ -1093,6 +1303,22 @@ async function openHistory() {
     const data = await res.json();
     const rich = data.rich || [];
     const md = data.md || [];
+    const singleRich = rich.filter((r) => r.mode === "single");
+    if (singleRich.length >= 2) {
+      historyDiffBar.classList.remove("hidden");
+      const optsHtml = singleRich
+        .map((it) => {
+          const dt = new Date(it.created_at * 1000).toLocaleDateString("vi-VN");
+          return `<option value="${escapeHtml(it.rich_id)}">${escapeHtml(it.topic)} (${dt})</option>`;
+        })
+        .join("");
+      diffOldSelect.innerHTML = optsHtml;
+      diffNewSelect.innerHTML = optsHtml;
+      diffOldSelect.selectedIndex = 1;
+      diffNewSelect.selectedIndex = 0;
+    } else {
+      historyDiffBar.classList.add("hidden");
+    }
     if (!rich.length && !md.length) {
       historyList.innerHTML = `<li class="history-item">Chưa có báo cáo nào.</li>`;
       return;
@@ -1127,6 +1353,80 @@ async function openHistory() {
 historyBtn.addEventListener("click", openHistory);
 closeHistoryBtn.addEventListener("click", () => historyModal.classList.add("hidden"));
 historyBackdrop.addEventListener("click", () => historyModal.classList.add("hidden"));
+
+runDiffBtn.addEventListener("click", async () => {
+  const old_id = diffOldSelect.value;
+  const new_id = diffNewSelect.value;
+  if (!old_id || !new_id || old_id === new_id) {
+    showToast("Hãy chọn 2 báo cáo khác nhau để so sánh", "alert-circle");
+    return;
+  }
+  runDiffBtn.disabled = true;
+  try {
+    const r = await fetch("/api/history/diff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ old_id, new_id }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Không thể so sánh");
+    historyModal.classList.add("hidden");
+    renderDiffReport(d);
+  } catch (err) {
+    showToast(err.message, "alert-circle");
+  } finally {
+    runDiffBtn.disabled = false;
+  }
+});
+
+// Doctor Modal
+async function loadDoctor(live = false) {
+  doctorSummaryBox.textContent = live ? "Đang chạy kiểm tra trực tiếp từng nguồn (mất ~10s)..." : "Đang tải chẩn đoán...";
+  doctorSourcesList.innerHTML = "";
+  doctorProbeBtn.disabled = true;
+  try {
+    const res = await fetch(`/api/doctor${live ? "?live=1" : ""}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Lỗi chạy Doctor");
+    const entries = Object.entries(data.sources || {});
+    const working = entries.filter(([, s]) => s.audit_state === "working").length;
+    const broken = entries.filter(([, s]) => s.audit_state === "not-working").length;
+    doctorSummaryBox.innerHTML = `<strong>Engine v${escapeHtml(data.engine_version || "")}:</strong> ${working} nguồn hoạt động tốt • ${broken} nguồn báo lỗi • ${entries.length} tổng cộng.`;
+
+    const order = { "not-working": 0, working: 1, "turned-on-unverified": 2, "could-be-on": 3 };
+    entries.sort((a, b) => (order[a[1].audit_state] ?? 9) - (order[b[1].audit_state] ?? 9));
+
+    doctorSourcesList.innerHTML = entries
+      .map(([name, info]) => {
+        const st = info.audit_state || "could-be-on";
+        const badgeCls = st === "working" ? "doc-working" : st === "not-working" ? "doc-error" : st === "turned-on-unverified" ? "doc-warn" : "doc-off";
+        const badgeTxt = st === "working" ? "Hoạt động" : st === "not-working" ? "Lỗi" : st === "turned-on-unverified" ? "Đã bật" : "Chưa bật";
+        return `
+          <div class="stack-row">
+            <div class="stack-row-head">
+              <strong>${escapeHtml(sourceInfo(name).label)}</strong>
+              <span class="doc-badge ${badgeCls}">${badgeTxt}</span>
+            </div>
+            ${info.detail ? `<p class="muted">${escapeHtml(info.detail)}</p>` : ""}
+            ${st !== "working" && info.fix ? `<p class="muted" style="font-size:12px">Cách khắc phục: ${escapeHtml(info.fix)}</p>` : ""}
+          </div>
+        `;
+      })
+      .join("");
+  } catch (err) {
+    doctorSummaryBox.textContent = `Lỗi: ${err.message}`;
+  } finally {
+    doctorProbeBtn.disabled = false;
+  }
+}
+
+doctorOpenBtn.addEventListener("click", () => {
+  doctorModal.classList.remove("hidden");
+  loadDoctor(false);
+});
+doctorProbeBtn.addEventListener("click", () => loadDoctor(true));
+closeDoctorBtn.addEventListener("click", () => doctorModal.classList.add("hidden"));
+doctorBackdrop.addEventListener("click", () => doctorModal.classList.add("hidden"));
 
 // API Key Modal
 async function openApiKeyModal() {
@@ -1183,10 +1483,70 @@ async function openApiKeyModal() {
         }
       });
     });
+
+    renderKeyPoolList(data.pool || {});
   } catch (err) {
     apiKeysList.innerHTML = `<p class="muted">Lỗi: ${escapeHtml(err.message)}</p>`;
   }
 }
+
+function renderKeyPoolList(pool) {
+  const rows = [];
+  Object.entries(pool).forEach(([kname, list]) => {
+    (list || []).forEach((item) => {
+      rows.push(`
+        <div class="stack-row">
+          <div class="stack-row-head">
+            <div>
+              <strong>${escapeHtml(kname)}</strong>
+              <span class="muted"> • ${escapeHtml(item.masked)}</span>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center">
+              ${item.active ? `<span class="api-key-status">Đang dùng</span>` : `<button type="button" class="action-pill" data-pool-act="${escapeHtml(kname)}" data-pool-idx="${item.index}">Dùng ngay</button>`}
+              <button type="button" class="btn-danger-ghost" style="padding:4px 9px;font-size:12px" data-pool-del="${escapeHtml(kname)}" data-pool-idx="${item.index}">Xóa</button>
+            </div>
+          </div>
+        </div>
+      `);
+    });
+  });
+  keyPoolList.innerHTML = rows.length ? rows.join("") : `<p class="muted">Chưa có key dự phòng nào. Thêm 2-3 key để tự chuyển khi hết credit.</p>`;
+
+  keyPoolList.querySelectorAll("[data-pool-act]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await fetch("/api/key-pool", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key_name: btn.dataset.poolAct, action: "activate", index: Number(btn.dataset.poolIdx) }),
+      });
+      showToast("Đã kích hoạt key từ kho dự phòng");
+      await loadHealth();
+      await openApiKeyModal();
+    });
+  });
+  keyPoolList.querySelectorAll("[data-pool-del]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await fetch(`/api/key-pool/${btn.dataset.poolDel}/${btn.dataset.poolIdx}`, { method: "DELETE" });
+      await openApiKeyModal();
+    });
+  });
+}
+
+addPoolKeyBtn.addEventListener("click", async () => {
+  const key_name = poolKeyNameSelect.value;
+  const key_value = poolKeyValInput.value.trim();
+  if (!key_value) return;
+  const r = await fetch("/api/key-pool", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key_name, key_value, action: "add" }),
+  });
+  if (r.ok) {
+    poolKeyValInput.value = "";
+    showToast(`Đã thêm key dự phòng cho ${key_name}`);
+    await openApiKeyModal();
+  }
+});
 
 apiKeyBtn.addEventListener("click", openApiKeyModal);
 switchApiQuickBtn.addEventListener("click", openApiKeyModal);

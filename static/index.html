@@ -25,7 +25,10 @@
         </button>
 
         <div class="topbar-actions">
-          <div id="healthBadges" class="health-badges" title="Nguồn dữ liệu sẵn sàng"></div>
+          <button id="doctorOpenBtn" class="health-trigger" type="button" title="Chẩn đoán tình trạng các nguồn dữ liệu (Doctor)">
+            <span class="pulse-dot" style="width:6px;height:6px"></span>
+            <span id="healthBadges">Kiểm tra nguồn</span>
+          </button>
           <div class="nav-divider"></div>
           <button id="bookmarksBtn" class="nav-btn" type="button" title="Tủ bài hay đã lưu">
             <i data-lucide="bookmark"></i>
@@ -76,7 +79,11 @@
               </button>
               <button type="button" class="seg-tab" data-mode="compare">
                 <i data-lucide="scale"></i>
-                <span>So sánh A vs B</span>
+                <span>So sánh</span>
+              </button>
+              <button type="button" class="seg-tab" data-mode="company">
+                <i data-lucide="building-2"></i>
+                <span>Doanh nghiệp</span>
               </button>
               <button type="button" class="seg-tab" data-mode="trending">
                 <i data-lucide="flame"></i>
@@ -117,6 +124,33 @@
               </button>
             </div>
 
+            <div id="companyInputRow" class="company-panel hidden">
+              <div class="input-capsule">
+                <i data-lucide="building-2" class="input-icon"></i>
+                <input
+                  id="companyInput"
+                  type="text"
+                  placeholder="Tên công ty / thương hiệu (vd: VinFast, Apple, FPT, OpenAI...)"
+                  autocomplete="off"
+                />
+                <button id="companySubmitBtn" class="btn-primary" type="submit">
+                  <span>Phân tích</span>
+                  <i data-lucide="arrow-right"></i>
+                </button>
+              </div>
+              <div class="company-flags-row">
+                <label class="toggle-chip">
+                  <input id="companyHiringCheck" type="checkbox" checked />
+                  <span>Quét tín hiệu tuyển dụng &amp; bằng sáng chế</span>
+                </label>
+                <label class="toggle-chip">
+                  <input id="companyCompCheck" type="checkbox" />
+                  <span>Tự tìm &amp; so sánh đối thủ</span>
+                </label>
+                <input id="companyCompListInput" type="text" class="mini-input hidden" placeholder="Hoặc nhập tên đối thủ (vd: BYD, Tesla)" />
+              </div>
+            </div>
+
             <div id="trendingInputRow" class="input-capsule hidden">
               <i data-lucide="flame" class="input-icon"></i>
               <input
@@ -140,6 +174,37 @@
               <button type="button" class="src-pick" data-src="instagram">Instagram</button>
               <button type="button" class="src-pick" data-src="hackernews">Hacker News</button>
               <button type="button" class="src-pick" data-src="polymarket">Polymarket</button>
+              <button type="button" id="toggleAdvancedBtn" class="adv-toggle-btn" style="margin-left:auto">
+                <i data-lucide="settings-2"></i><span>Tùy chọn nâng cao</span>
+              </button>
+            </div>
+
+            <div id="advancedOptionsRow" class="advanced-options hidden">
+              <div class="adv-group">
+                <span class="picker-label"><i data-lucide="calendar"></i> Thời gian:</span>
+                <select id="daysSelect" class="mini-select" aria-label="Khung thời gian">
+                  <option value="7">7 ngày qua</option>
+                  <option value="14">14 ngày qua</option>
+                  <option value="30" selected>30 ngày qua</option>
+                  <option value="90">90 ngày qua</option>
+                </select>
+              </div>
+              <div class="adv-group">
+                <span class="picker-label"><i data-lucide="user-round"></i> Góc nhìn:</span>
+                <select id="registerSelect" class="mini-select" aria-label="Góc nhìn báo cáo">
+                  <option value="default" selected>Cân bằng (Mặc định)</option>
+                  <option value="exec">Giám đốc (Ra quyết định)</option>
+                  <option value="creator">Creator (Hook &amp; Viral)</option>
+                  <option value="dev">Kỹ thuật (Dev / Kiến trúc)</option>
+                  <option value="eli5">Dễ hiểu (ELI5)</option>
+                </select>
+              </div>
+              <div class="adv-group adv-corpus">
+                <span class="picker-label"><i data-lucide="folder-open"></i> Tài liệu cá nhân:</span>
+                <input id="corpusDirInput" type="text" class="mini-input" placeholder="Đường dẫn thư mục .md/.txt/.pdf (tùy chọn)..." />
+                <button id="checkCorpusBtn" type="button" class="action-pill" style="padding:4px 9px;font-size:11.5px">Kiểm tra</button>
+                <span id="corpusStatus" class="muted" style="font-size:11.5px"></span>
+              </div>
             </div>
           </form>
         </div>
@@ -431,6 +496,10 @@
           <div id="batchList" class="stories-list"></div>
         </div>
 
+        <div id="diffResultsContainer" class="hidden"></div>
+
+        <div id="competitorsResultsContainer" class="hidden"></div>
+
         <!-- Follow-up Q&A -->
         <section id="followupBox" class="followup-card hidden no-print">
           <div class="card-kicker-row">
@@ -465,6 +534,13 @@
         <div class="modal-title"><i data-lucide="clock-3"></i><h3>Lịch sử báo cáo</h3></div>
         <button id="closeHistoryBtn" class="icon-btn" type="button"><i data-lucide="x"></i></button>
       </div>
+      <div id="historyDiffBar" class="diff-toolbar hidden">
+        <span class="picker-label"><i data-lucide="git-compare-arrows"></i> So sánh biến động:</span>
+        <select id="diffOldSelect" class="mini-select" style="max-width:210px"></select>
+        <span class="muted">→</span>
+        <select id="diffNewSelect" class="mini-select" style="max-width:210px"></select>
+        <button id="runDiffBtn" type="button" class="btn-primary btn-sm">Xem biến động</button>
+      </div>
       <div class="modal-body history-layout">
         <ul id="historyList" class="history-list"></ul>
         <div id="historyPreview" class="history-preview prose-body">
@@ -484,6 +560,21 @@
       <div class="modal-body modal-stack">
         <div id="apiUsageBox" class="info-banner"></div>
         <div id="apiKeysList" class="stack-list"></div>
+        <div class="pool-section">
+          <div class="stack-row-head" style="margin-bottom:8px">
+            <strong style="font-size:14px"><i data-lucide="repeat" style="vertical-align:-3px;margin-right:5px"></i>Kho Key dự phòng (Tự xoay vòng khi hết credit)</strong>
+          </div>
+          <div class="qa-input-row" style="margin-bottom:10px">
+            <select id="poolKeyNameSelect" class="mini-select">
+              <option value="SCRAPECREATORS_API_KEY">ScrapeCreators</option>
+              <option value="GEMINI_API_KEY">Google Gemini</option>
+              <option value="OPENAI_API_KEY">OpenAI</option>
+            </select>
+            <input id="poolKeyValInput" type="password" placeholder="Dán API key dự phòng..." />
+            <button id="addPoolKeyBtn" type="button" class="btn-primary btn-sm">Thêm vào kho</button>
+          </div>
+          <div id="keyPoolList" class="stack-list"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -527,6 +618,25 @@
           <input id="bookmarkSearchInput" type="text" placeholder="Tìm trong tủ bài đã lưu..." />
         </div>
         <div id="bookmarksList" class="stack-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="doctorModal" class="modal hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="doctorBackdrop"></div>
+    <div class="modal-panel modal-md">
+      <div class="modal-header">
+        <div class="modal-title"><i data-lucide="stethoscope"></i><h3>Chẩn đoán tình trạng các nguồn (Doctor)</h3></div>
+        <div class="modal-head-actions">
+          <button id="doctorProbeBtn" class="btn-primary btn-sm" type="button">
+            <i data-lucide="refresh-cw"></i><span>Kiểm tra trực tiếp</span>
+          </button>
+          <button id="closeDoctorBtn" class="icon-btn" type="button"><i data-lucide="x"></i></button>
+        </div>
+      </div>
+      <div class="modal-body modal-stack">
+        <div id="doctorSummaryBox" class="info-banner">Đang kiểm tra...</div>
+        <div id="doctorSourcesList" class="stack-list"></div>
       </div>
     </div>
   </div>
