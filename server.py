@@ -2263,6 +2263,35 @@ class AppHandler(BaseHTTPRequestHandler):
             self._send_json(test_api_key(key_name))
             return
 
+        if parsed.path == "/api/keys/reveal":
+            if IS_CLOUD and not os.environ.get("APP_PASSWORD", "").strip():
+                self._send_json(
+                    {"ok": False, "error": "Cần đặt biến APP_PASSWORD trên Render để bật sao chép API key an toàn."},
+                    status=403,
+                )
+                return
+            key_name = str(body.get("key_name", "")).strip()
+            if key_name not in ALLOWED_KEY_NAMES:
+                self._send_json({"ok": False, "error": "Key không hợp lệ"}, status=400)
+                return
+            pool_idx = body.get("pool_index")
+            if pool_idx is not None:
+                pool = load_key_pool()
+                vals = pool.get(key_name, [])
+                try:
+                    idx = int(pool_idx)
+                    val = vals[idx] if 0 <= idx < len(vals) else ""
+                except Exception:
+                    val = ""
+            else:
+                env_map = read_env_dict()
+                val = env_map.get(key_name) or os.environ.get(key_name, "")
+            if not val:
+                self._send_json({"ok": False, "error": "Chưa có giá trị cho key này"}, status=404)
+                return
+            self._send_json({"ok": True, "key_name": key_name, "value": val})
+            return
+
         if parsed.path == "/api/ask":
             question = str(body.get("question", "")).strip()
             job_id = str(body.get("job_id", "")).strip()

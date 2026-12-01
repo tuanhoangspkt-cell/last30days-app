@@ -1592,6 +1592,23 @@ doctorProbeBtn.addEventListener("click", () => loadDoctor(true));
 closeDoctorBtn.addEventListener("click", () => doctorModal.classList.add("hidden"));
 doctorBackdrop.addEventListener("click", () => doctorModal.classList.add("hidden"));
 
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch (_) {}
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand("copy");
+  ta.remove();
+}
+
 // API Key Modal
 async function openApiKeyModal() {
   apiKeyModal.classList.remove("hidden");
@@ -1612,6 +1629,7 @@ async function openApiKeyModal() {
           <div class="stack-row-head">
             <div><strong>${escapeHtml(k.label)}</strong> <span class="muted">(${escapeHtml(k.free_note)})</span></div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              ${k.present ? `<button type="button" class="action-pill" style="padding:3px 9px;font-size:11.5px" data-copy-key="${escapeHtml(k.name)}" title="Sao chép API key vào clipboard">Copy</button>` : ""}
               ${k.present ? `<button type="button" class="action-pill" style="padding:3px 9px;font-size:11.5px" data-test-key="${escapeHtml(k.name)}">Test</button>` : ""}
               ${k.present ? `<button type="button" class="btn-danger-ghost" style="padding:3px 9px;font-size:11.5px" data-del-key="${escapeHtml(k.name)}" title="Xóa API key này khỏi cấu hình">Xóa</button>` : ""}
               <span class="api-key-status ${k.present ? "" : "missing"}">${k.present ? `${k.source === "env" ? "Env: " : "Đã lưu: "}${escapeHtml(k.masked)}` : "Chưa có"}</span>
@@ -1625,6 +1643,31 @@ async function openApiKeyModal() {
       `
       )
       .join("");
+
+    apiKeysList.querySelectorAll("[data-copy-key]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const keyName = btn.dataset.copyKey;
+        const origText = btn.textContent;
+        btn.disabled = true;
+        try {
+          const r = await fetch("/api/keys/reveal", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ key_name: keyName }),
+          });
+          const d = await r.json();
+          if (!r.ok || !d.value) throw new Error(d.error || "Không thể lấy API key");
+          await copyTextToClipboard(d.value);
+          btn.textContent = "Đã copy";
+          showToast(`Đã sao chép ${keyName} vào clipboard`, "copy");
+          setTimeout(() => { btn.textContent = origText; }, 1400);
+        } catch (err) {
+          showToast(err.message, "alert-circle");
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
 
     apiKeysList.querySelectorAll("[data-test-key]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -1719,6 +1762,7 @@ function renderKeyPoolList(pool) {
             </div>
             <div style="display:flex;gap:6px;align-items:center">
               ${item.active ? `<span class="api-key-status">Đang dùng</span>` : `<button type="button" class="action-pill" data-pool-act="${escapeHtml(kname)}" data-pool-idx="${item.index}">Dùng ngay</button>`}
+              <button type="button" class="action-pill" style="padding:4px 9px;font-size:12px" data-pool-copy="${escapeHtml(kname)}" data-pool-idx="${item.index}">Copy</button>
               <button type="button" class="btn-danger-ghost" style="padding:4px 9px;font-size:12px" data-pool-del="${escapeHtml(kname)}" data-pool-idx="${item.index}">Xóa</button>
             </div>
           </div>
@@ -1738,6 +1782,23 @@ function renderKeyPoolList(pool) {
       showToast("Đã kích hoạt key từ kho dự phòng");
       await loadHealth();
       await openApiKeyModal();
+    });
+  });
+  keyPoolList.querySelectorAll("[data-pool-copy]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const r = await fetch("/api/keys/reveal", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key_name: btn.dataset.poolCopy, pool_index: Number(btn.dataset.poolIdx) }),
+        });
+        const d = await r.json();
+        if (!r.ok || !d.value) throw new Error(d.error || "Không thể lấy key");
+        await copyTextToClipboard(d.value);
+        showToast(`Đã sao chép key dự phòng ${btn.dataset.poolCopy}`, "copy");
+      } catch (err) {
+        showToast(err.message, "alert-circle");
+      }
     });
   });
   keyPoolList.querySelectorAll("[data-pool-del]").forEach((btn) => {
