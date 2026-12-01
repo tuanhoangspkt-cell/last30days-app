@@ -1809,10 +1809,16 @@ copyBookmarksBtn.addEventListener("click", async () => {
   showToast("Đã sao chép tất cả link đã lưu");
 });
 
-window.addEventListener("DOMContentLoaded", () => {
+function bootApp() {
   applyTheme(localStorage.getItem("l30d_theme") || "light");
   refreshIcons();
   loadHealth();
   loadBookmarksState();
   loadHomeRecent();
-});
+}
+
+if (document.readyState === "loading") {
+  window.addEventListener("DOMContentLoaded", bootApp);
+} else {
+  bootApp();
+}

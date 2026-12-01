@@ -1406,6 +1406,11 @@ class AppHandler(BaseHTTPRequestHandler):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", ctype or "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
+        if "vendor" in path.parts:
+            self.send_header("Cache-Control", "public, max-age=86400")
+        else:
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Pragma", "no-cache")
         self.end_headers()
         self.wfile.write(data)
 
@@ -2018,6 +2023,10 @@ class AppHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
 
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -2027,7 +2036,7 @@ def main() -> None:
     server = None
     for candidate_port in range(port, port + 10):
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", candidate_port), AppHandler)
+            server = ReusableThreadingHTTPServer(("127.0.0.1", candidate_port), AppHandler)
             port = candidate_port
             break
         except OSError:
