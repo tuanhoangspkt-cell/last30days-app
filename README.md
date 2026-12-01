@@ -41,3 +41,20 @@ python server.py
 ```
 
 Ứng dụng sẽ tự mở trên trình duyệt tại `http://127.0.0.1:8765`.
+
+## Deploy lên Render (Miễn phí / 1-Click)
+
+Repo đã tích hợp sẵn [`render.yaml`](render.yaml) và [`build.sh`](build.sh) để tự động tải engine `last30days-skill` + `yt-dlp` và cấu hình cổng `$PORT` trên Render.
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/tuanhoangspkt-cell/last30days-app)
+
+### Các bước triển khai nhanh:
+1. Bấm nút **Deploy to Render** ở trên (hoặc vào [dashboard.render.com](https://dashboard.render.com) → **New +** → **Blueprint** → chọn repo `tuanhoangspkt-cell/last30days-app`).
+2. Điền các biến môi trường (Environment Variables):
+   - **`GEMINI_API_KEY`** *(khuyên dùng)* — cho AI tóm tắt, cảm xúc, chat đào sâu & Content Studio.
+   - **`SCRAPECREATORS_API_KEY`** *(khuyên dùng)* — cho TikTok, Instagram, Threads, YouTube.
+   - **`APP_PASSWORD`** *(rất nên đặt để bảo vệ credit API của bạn)* — khi đặt mật khẩu, web sẽ yêu cầu đăng nhập Basic Auth (`admin` / mật khẩu bạn chọn).
+   - **`OPENAI_API_KEY`**, **`XAI_API_KEY`** *(tùy chọn, có thể để trống)*.
+3. Bấm **Apply** — Render tự build (~30 giây) và cấp URL `https://last30days-app.onrender.com`.
+
+> **Lưu ý gói Render Free:** Ổ đĩa của gói miễn phí là ephemeral (reset khi redeploy) và web tự ngủ sau 15 phút không dùng (mất ~30s để đánh thức). Nếu muốn giữ lịch sử báo cáo lâu dài, nâng cấp gắn **Persistent Disk** và đặt biến `LAST30DAYS_DATA_DIR=/var/data`.

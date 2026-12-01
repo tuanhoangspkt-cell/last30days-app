@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: last30days-app
+    runtime: python
+    plan: free
+    buildCommand: bash build.sh
+    startCommand: python server.py
+    healthCheckPath: /api/ping
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: PYTHONUTF8
+        value: "1"
+      - key: APP_USERNAME
+        value: admin
+      - key: APP_PASSWORD
+        sync: false
+      - key: SCRAPECREATORS_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: XAI_API_KEY
+        sync: false

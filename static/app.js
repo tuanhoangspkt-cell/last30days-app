@@ -1614,7 +1614,7 @@ async function openApiKeyModal() {
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
               ${k.present ? `<button type="button" class="action-pill" style="padding:3px 9px;font-size:11.5px" data-test-key="${escapeHtml(k.name)}">Test</button>` : ""}
               ${k.present ? `<button type="button" class="btn-danger-ghost" style="padding:3px 9px;font-size:11.5px" data-del-key="${escapeHtml(k.name)}" title="Xóa API key này khỏi cấu hình">Xóa</button>` : ""}
-              <span class="api-key-status ${k.present ? "" : "missing"}">${k.present ? `Đã lưu: ${escapeHtml(k.masked)}` : "Chưa có"}</span>
+              <span class="api-key-status ${k.present ? "" : "missing"}">${k.present ? `${k.source === "env" ? "Env: " : "Đã lưu: "}${escapeHtml(k.masked)}` : "Chưa có"}</span>
             </div>
           </div>
           <div class="qa-input-row">
@@ -1779,6 +1779,10 @@ async function renderScheduleBar() {
   try {
     const res = await fetch("/api/schedule");
     const st = await res.json();
+    if (st.supported === false) {
+      scheduleBar.innerHTML = `<strong>Tự động chạy mỗi ngày:</strong> <span class="muted">Lịch Windows Task Scheduler chỉ khả dụng trên máy Windows cục bộ (trên Render bạn có thể bấm "Cập nhật tất cả" hoặc dùng Render Cron Job).</span>`;
+      return;
+    }
     scheduleBar.innerHTML = `
       <div class="stack-row-head">
         <div>

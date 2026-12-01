@@ -1,4 +1,6 @@
+import base64
 import csv
+import hmac
 import io
 import json
 import mimetypes
@@ -21,18 +23,27 @@ from urllib.parse import unquote, urlparse
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
-USAGE_FILE = APP_DIR / "usage.json"
-WATCHLIST_FILE = APP_DIR / "watchlist.json"
-BOOKMARKS_FILE = APP_DIR / "bookmarks.json"
-KEY_POOL_FILE = APP_DIR / "key_pool.json"
-SETTINGS_FILE = APP_DIR / "settings.json"
+IS_CLOUD = bool(
+    os.environ.get("RENDER")
+    or os.environ.get("PORT")
+    or os.environ.get("RAILWAY_ENVIRONMENT")
+    or os.environ.get("FLY_APP_NAME")
+)
+_custom_data_dir = os.environ.get("LAST30DAYS_DATA_DIR", "").strip()
+DATA_DIR = Path(_custom_data_dir).resolve() if _custom_data_dir else APP_DIR
+USAGE_FILE = DATA_DIR / "usage.json"
+WATCHLIST_FILE = DATA_DIR / "watchlist.json"
+BOOKMARKS_FILE = DATA_DIR / "bookmarks.json"
+KEY_POOL_FILE = DATA_DIR / "key_pool.json"
+SETTINGS_FILE = DATA_DIR / "settings.json"
 
 SKILL_SCRIPT_CANDIDATES = [
+    APP_DIR / "vendor_skill" / "skills" / "last30days" / "scripts" / "last30days.py",
     Path.home() / ".gemini" / "config" / "skills" / "last30days" / "scripts" / "last30days.py",
     Path(r"d:\AI\last30days-skill\skills\last30days\scripts\last30days.py"),
 ]
-ENV_FILE = Path.home() / ".config" / "last30days" / ".env"
-SAVE_DIR = Path.home() / "Documents" / "Last30Days"
+ENV_FILE = (DATA_DIR / ".env") if _custom_data_dir else (Path.home() / ".config" / "last30days" / ".env")
+SAVE_DIR = (DATA_DIR / "reports") if _custom_data_dir else (Path.home() / "Documents" / "Last30Days")
 CACHE_DIR = SAVE_DIR / ".app_cache"
 
 MANAGED_KEYS = [
@@ -58,10 +69,22 @@ SETTINGS_LOCK = threading.Lock()
 
 
 def find_engine_script() -> Path:
+    override = os.environ.get("LAST30DAYS_SCRIPT", "").strip()
+    if override and Path(override).is_file():
+        return Path(override)
     for path in SKILL_SCRIPT_CANDIDATES:
         if path.is_file():
             return path
     raise FileNotFoundError("Không tìm thấy last30days.py trong thư mục skill.")
+
+
+def _subprocess_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    if _custom_data_dir:
+        env["LAST30DAYS_CONFIG_DIR"] = str(DATA_DIR)
+    return env
 
 
 def mask_secret(val: str) -> str:
@@ -331,6 +354,7 @@ def rotate_scrapecreators_key(log_cb=None) -> str | None:
     if not next_key or next_key == current:
         return None
     upsert_env_key("SCRAPECREATORS_API_KEY", next_key)
+    os.environ["SCRAPECREATORS_API_KEY"] = next_key
     usage = load_usage()
     usage["scrapecreators_runs"] = 0
     usage["scrapecreators_exhausted"] = False
@@ -877,6 +901,8 @@ TASK_NAME = "Last30DaysWatchlistDaily"
 
 
 def get_schedule_status() -> dict:
+    if sys.platform != "win32":
+        return {"enabled": False, "supported": False, "time": "08:00"}
     proc = subprocess.run(
         ["schtasks", "/Query", "/TN", TASK_NAME, "/FO", "LIST", "/V"],
         capture_output=True,
@@ -885,12 +911,14 @@ def get_schedule_status() -> dict:
         errors="replace",
     )
     if proc.returncode != 0:
-        return {"enabled": False, "time": "08:00"}
+        return {"enabled": False, "supported": True, "time": "08:00"}
     m = re.search(r"Start Time:\s*(\d{1,2}:\d{2})", proc.stdout)
-    return {"enabled": True, "time": m.group(1) if m else "08:00"}
+    return {"enabled": True, "supported": True, "time": m.group(1) if m else "08:00"}
 
 
 def set_daily_schedule(hhmm: str) -> dict:
+    if sys.platform != "win32":
+        raise RuntimeError("Lịch chạy tự động Windows chỉ khả dụng khi chạy cục bộ trên Windows.")
     if not re.match(r"^\d{2}:\d{2}$", hhmm):
         raise ValueError("Giờ phải có định dạng HH:MM (vd: 08:00)")
     runner = APP_DIR / "run_watchlist_once.py"
@@ -904,10 +932,12 @@ def set_daily_schedule(hhmm: str) -> dict:
     )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or "Không tạo được lịch tự động")
-    return {"enabled": True, "time": hhmm}
+    return {"enabled": True, "supported": True, "time": hhmm}
 
 
 def delete_daily_schedule() -> dict:
+    if sys.platform != "win32":
+        return {"enabled": False, "supported": False, "time": "08:00"}
     subprocess.run(
         ["schtasks", "/Delete", "/TN", TASK_NAME, "/F"],
         capture_output=True,
@@ -915,14 +945,12 @@ def delete_daily_schedule() -> dict:
         encoding="utf-8",
         errors="replace",
     )
-    return {"enabled": False, "time": "08:00"}
+    return {"enabled": False, "supported": True, "time": "08:00"}
 
 
 def run_diagnose() -> dict:
     script = find_engine_script()
-    env = os.environ.copy()
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUTF8"] = "1"
+    env = _subprocess_env()
     proc = subprocess.run(
         [sys.executable, str(script), "--diagnose"],
         capture_output=True,
@@ -939,9 +967,7 @@ def run_diagnose() -> dict:
 
 def run_doctor(live: bool = False) -> dict:
     script = find_engine_script()
-    env = os.environ.copy()
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUTF8"] = "1"
+    env = _subprocess_env()
     args = [sys.executable, str(script), "doctor", "--probe" if live else "--cached", "--json"]
     proc = subprocess.run(
         args,
@@ -958,6 +984,8 @@ def run_doctor(live: bool = False) -> dict:
 
 
 def check_corpus_dir(raw_path: str) -> dict:
+    if IS_CLOUD:
+        return {"valid": False, "path": raw_path, "files": 0, "error": "Thư mục tài liệu cục bộ chỉ khả dụng khi chạy trên máy tính cá nhân."}
     p = Path(raw_path.strip()).expanduser()
     if not raw_path.strip() or not p.is_dir():
         return {"valid": False, "path": raw_path, "files": 0, "error": "Thư mục không tồn tại"}
@@ -1106,9 +1134,7 @@ def execute_engine_command(job_id: str, args: list[str], log_cb, allow_retry: bo
     SAVE_DIR.mkdir(parents=True, exist_ok=True)
     cmd = [sys.executable, str(script), *args]
 
-    env = os.environ.copy()
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUTF8"] = "1"
+    env = _subprocess_env()
 
     proc = subprocess.Popen(
         cmd,
@@ -1196,7 +1222,7 @@ def build_research_args(
         args.extend(["--days", str(days)])
     if register in ALLOWED_REGISTERS and register != "default":
         args.extend(["--register", register])
-    if corpus_dir:
+    if corpus_dir and not IS_CLOUD:
         p = Path(corpus_dir.strip()).expanduser()
         if p.is_dir():
             args.extend(["--corpus", str(p.resolve())])
@@ -1820,9 +1846,49 @@ class AppHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _check_auth(self) -> bool:
+        expected_pw = os.environ.get("APP_PASSWORD", "").strip()
+        if not expected_pw:
+            return True
+        expected_user = os.environ.get("APP_USERNAME", "admin").strip() or "admin"
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Basic "):
+            try:
+                decoded = base64.b64decode(auth[6:].strip()).decode("utf-8", errors="replace")
+                user, _, pw = decoded.partition(":")
+                if hmac.compare_digest(user, expected_user) and hmac.compare_digest(pw, expected_pw):
+                    return True
+            except Exception:
+                pass
+        body = b"Authentication required"
+        self.send_response(HTTPStatus.UNAUTHORIZED)
+        self.send_header("WWW-Authenticate", 'Basic realm="last30days Web App"')
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return False
+
+    def do_HEAD(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path in {"/api/ping", "/"}:
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/json; charset=utf-8" if parsed.path == "/api/ping" else "text/html; charset=utf-8")
+            self.end_headers()
+            return
+        self.send_response(HTTPStatus.NOT_FOUND)
+        self.end_headers()
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if path == "/api/ping":
+            self._send_json({"ok": True, "cloud": IS_CLOUD})
+            return
+
+        if not self._check_auth():
+            return
 
         if path == "/":
             self._send_file(STATIC_DIR / "index.html")
@@ -1868,7 +1934,10 @@ class AppHandler(BaseHTTPRequestHandler):
             usage = load_usage()
             keys_info = []
             for item in MANAGED_KEYS:
-                raw_val = env_map.get(item["name"], "")
+                file_val = env_map.get(item["name"], "")
+                env_val = os.environ.get(item["name"], "")
+                raw_val = file_val or env_val
+                src = "file" if file_val else ("env" if env_val else "")
                 keys_info.append(
                     {
                         "name": item["name"],
@@ -1876,9 +1945,10 @@ class AppHandler(BaseHTTPRequestHandler):
                         "free_note": item["free_note"],
                         "present": bool(raw_val),
                         "masked": mask_secret(raw_val),
+                        "source": src,
                     }
                 )
-            self._send_json({"keys": keys_info, "usage": usage, "pool": get_masked_key_pool()})
+            self._send_json({"keys": keys_info, "usage": usage, "pool": get_masked_key_pool(), "cloud": IS_CLOUD})
             return
 
         if path == "/api/doctor":
@@ -2044,6 +2114,8 @@ class AppHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_DELETE(self) -> None:
+        if not self._check_auth():
+            return
         parsed = urlparse(self.path)
         if parsed.path == "/api/schedule":
             self._send_json(delete_daily_schedule())
@@ -2090,6 +2162,8 @@ class AppHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
+        if not self._check_auth():
+            return
         parsed = urlparse(self.path)
 
         if parsed.path.startswith("/api/jobs/") and parsed.path.endswith("/cancel"):
@@ -2225,6 +2299,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "Vui lòng dán API key mới"}, status=400)
                 return
             upsert_env_key(key_name, key_value)
+            os.environ[key_name] = key_value
             if key_name == "SCRAPECREATORS_API_KEY":
                 usage = load_usage()
                 usage["scrapecreators_runs"] = 0
@@ -2340,6 +2415,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 if 0 <= idx < len(vals):
                     chosen = vals[idx]
                     upsert_env_key(key_name, chosen)
+                    os.environ[key_name] = chosen
                     if key_name == "SCRAPECREATORS_API_KEY":
                         usage = load_usage()
                         usage["scrapecreators_runs"] = 0
@@ -2499,22 +2575,35 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    port = int(os.environ.get("LAST30DAYS_APP_PORT", "8765"))
-    server = None
-    for candidate_port in range(port, port + 10):
-        try:
-            server = ReusableThreadingHTTPServer(("127.0.0.1", candidate_port), AppHandler)
-            port = candidate_port
-            break
-        except OSError:
-            continue
-    if server is None:
-        raise RuntimeError("Không thể mở cổng localhost (8765-8774).")
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    SAVE_DIR.mkdir(parents=True, exist_ok=True)
 
-    url = f"http://127.0.0.1:{port}"
+    env_port = os.environ.get("PORT", "").strip()
+    if env_port:
+        host = os.environ.get("HOST", "0.0.0.0")
+        port = int(env_port)
+        server = ReusableThreadingHTTPServer((host, port), AppHandler)
+    else:
+        host = os.environ.get("HOST", "127.0.0.1")
+        port = int(os.environ.get("LAST30DAYS_APP_PORT", "8765"))
+        server = None
+        for candidate_port in range(port, port + 10):
+            try:
+                server = ReusableThreadingHTTPServer((host, candidate_port), AppHandler)
+                port = candidate_port
+                break
+            except OSError:
+                continue
+        if server is None:
+            raise RuntimeError("Không thể mở cổng localhost (8765-8774).")
+
+    url = f"http://{host}:{port}"
     print(f"last30days Web App đang chạy tại: {url}")
-    print("Nhấn Ctrl+C để dừng ứng dụng.")
-    threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    if os.environ.get("APP_PASSWORD", "").strip():
+        print("Bảo vệ mật khẩu Basic Auth: ĐANG BẬT (APP_PASSWORD)")
+    if not IS_CLOUD and not os.environ.get("NO_BROWSER"):
+        print("Nhấn Ctrl+C để dừng ứng dụng.")
+        threading.Timer(0.6, lambda: webbrowser.open(f"http://127.0.0.1:{port}")).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

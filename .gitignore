@@ -6,6 +6,7 @@ key_pool.json
 settings.json
 .env
 *.env
+vendor_skill/
 
 # Python cache
 __pycache__/
