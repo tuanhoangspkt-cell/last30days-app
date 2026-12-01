@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import mimetypes
 import os
@@ -6,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -22,6 +25,7 @@ USAGE_FILE = APP_DIR / "usage.json"
 WATCHLIST_FILE = APP_DIR / "watchlist.json"
 BOOKMARKS_FILE = APP_DIR / "bookmarks.json"
 KEY_POOL_FILE = APP_DIR / "key_pool.json"
+SETTINGS_FILE = APP_DIR / "settings.json"
 
 SKILL_SCRIPT_CANDIDATES = [
     Path.home() / ".gemini" / "config" / "skills" / "last30days" / "scripts" / "last30days.py",
@@ -40,9 +44,9 @@ MANAGED_KEYS = [
     {"name": "BRAVE_API_KEY", "label": "Brave Search (Tìm kiếm web)", "free_note": "brave.com/search/api"},
 ]
 ALLOWED_KEY_NAMES = {k["name"] for k in MANAGED_KEYS}
-POOL_KEY_NAMES = {"SCRAPECREATORS_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"}
+POOL_KEY_NAMES = {"SCRAPECREATORS_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY"}
 ALLOWED_REGISTERS = {"default", "exec", "dev", "creator", "eli5"}
-ALLOWED_SOURCES = {"tiktok", "youtube", "reddit", "instagram", "hackernews", "polymarket", "github", "threads", "pinterest"}
+ALLOWED_SOURCES = {"x", "tiktok", "youtube", "reddit", "instagram", "hackernews", "polymarket", "github", "threads", "pinterest"}
 
 JOBS: dict[str, dict] = {}
 JOBS_LOCK = threading.Lock()
@@ -50,6 +54,7 @@ USAGE_LOCK = threading.Lock()
 WATCHLIST_LOCK = threading.Lock()
 BOOKMARKS_LOCK = threading.Lock()
 KEY_POOL_LOCK = threading.Lock()
+SETTINGS_LOCK = threading.Lock()
 
 
 def find_engine_script() -> Path:
@@ -196,6 +201,105 @@ def save_key_pool(pool: dict[str, list[str]]) -> None:
         KEY_POOL_FILE.write_text(json.dumps(pool, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def load_settings() -> dict:
+    with SETTINGS_LOCK:
+        if SETTINGS_FILE.is_file():
+            try:
+                data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return {"ai_provider": data.get("ai_provider", "auto")}
+            except Exception:
+                pass
+        return {"ai_provider": "auto"}
+
+
+def save_settings(data: dict) -> dict:
+    ai_p = str(data.get("ai_provider", "auto")).strip().lower()
+    if ai_p not in {"auto", "gemini", "openai", "xai"}:
+        ai_p = "auto"
+    out = {"ai_provider": ai_p}
+    with SETTINGS_LOCK:
+        SETTINGS_FILE.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    return out
+
+
+def test_api_key(key_name: str) -> dict:
+    env_map = read_env_dict()
+    val = env_map.get(key_name) or os.environ.get(key_name, "")
+    if not val:
+        return {"ok": False, "message": "Chưa cấu hình key này"}
+    t0 = time.time()
+    try:
+        if key_name == "GEMINI_API_KEY":
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={val}"
+            resp = _http_post_json(
+                url,
+                {},
+                {
+                    "contents": [{"parts": [{"text": "Reply OK"}]}],
+                    "generationConfig": {"thinkingConfig": {"thinkingBudget": 0}},
+                },
+                timeout=15,
+            )
+            ok = bool(resp.get("candidates"))
+            msg = "Gemini 2.5 Flash phản hồi tốt" if ok else "Không nhận được phản hồi"
+        elif key_name == "OPENAI_API_KEY":
+            resp = _http_post_json(
+                "https://api.openai.com/v1/chat/completions",
+                {"Authorization": f"Bearer {val}"},
+                {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "OK"}], "max_tokens": 5},
+                timeout=15,
+            )
+            ok = bool(resp.get("choices"))
+            msg = "OpenAI gpt-4o-mini phản hồi tốt" if ok else "Không nhận được phản hồi"
+        elif key_name == "XAI_API_KEY":
+            resp = _http_post_json(
+                "https://api.x.ai/v1/chat/completions",
+                {"Authorization": f"Bearer {val}"},
+                {"model": "grok-3-mini", "messages": [{"role": "user", "content": "OK"}], "max_tokens": 5},
+                timeout=15,
+            )
+            ok = bool(resp.get("choices"))
+            msg = "xAI Grok phản hồi tốt (X/Twitter & AI sẵn sàng)" if ok else "Không nhận được phản hồi"
+        elif key_name == "SCRAPECREATORS_API_KEY":
+            ok = len(val) >= 8
+            usage = load_usage()
+            if usage.get("scrapecreators_exhausted"):
+                ok = False
+                msg = "Key đang bị đánh dấu hết credit (HTTP 402)"
+            else:
+                msg = f"Key hợp lệ (đã chạy {usage.get('scrapecreators_runs', 0)} lượt, chưa báo hết credit)"
+        else:
+            ok = True
+            msg = "Đã lưu key trong cấu hình"
+        return {"ok": ok, "latency_ms": int((time.time() - t0) * 1000), "message": msg}
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            raw = exc.read().decode("utf-8", errors="replace")
+            j = json.loads(raw)
+            err_obj = j.get("error")
+            if isinstance(err_obj, dict):
+                detail = str(err_obj.get("message") or "")
+            elif isinstance(err_obj, str):
+                detail = err_obj
+        except Exception:
+            pass
+        hint = ""
+        if exc.code == 429:
+            hint = "Hết hạn mức / chưa nạp credit hoặc quá tốc độ (HTTP 429)"
+        elif exc.code == 403:
+            hint = "Bị từ chối quyền / tài khoản chưa có credit (HTTP 403)"
+        elif exc.code == 401:
+            hint = "API key không hợp lệ (HTTP 401)"
+        else:
+            hint = f"HTTP {exc.code}"
+        msg = f"{hint}: {detail[:140]}" if detail else hint
+        return {"ok": False, "latency_ms": int((time.time() - t0) * 1000), "message": msg}
+    except Exception as exc:
+        return {"ok": False, "latency_ms": int((time.time() - t0) * 1000), "message": f"Lỗi kết nối: {exc}"}
+
+
 def get_masked_key_pool() -> dict[str, list[dict]]:
     pool = load_key_pool()
     env_map = read_env_dict()
@@ -263,7 +367,11 @@ def _http_post_json(url: str, headers: dict[str, str], payload: dict, timeout: i
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", **headers},
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) last30days-app/2.0",
+            **headers,
+        },
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -275,8 +383,9 @@ def generate_ai_summary(topic: str, report_or_pair: dict, is_comparison: bool = 
     pool = load_key_pool()
     has_gem = bool(env_map.get("GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY") or pool.get("GEMINI_API_KEY"))
     has_oai = bool(env_map.get("OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY") or pool.get("OPENAI_API_KEY"))
+    has_xai = bool(env_map.get("XAI_API_KEY") or os.environ.get("XAI_API_KEY") or pool.get("XAI_API_KEY"))
 
-    if not has_gem and not has_oai:
+    if not has_gem and not has_oai and not has_xai:
         return {"available": False, "provider": None, "text": ""}
 
     reg_hints = {
@@ -326,47 +435,83 @@ def generate_ai_summary(topic: str, report_or_pair: dict, is_comparison: bool = 
     return {"available": False, "provider": None, "text": ""}
 
 
-def _call_llm_text(prompt: str) -> tuple[str | None, str | None]:
+def _call_llm_text(prompt: str, preferred: str | None = None) -> tuple[str | None, str | None]:
     env_map = read_env_dict()
     pool = load_key_pool()
+    pref = (preferred or load_settings().get("ai_provider") or "auto").lower()
 
-    gemini_keys: list[str] = []
-    for k in [env_map.get("GEMINI_API_KEY", ""), os.environ.get("GEMINI_API_KEY", ""), *pool.get("GEMINI_API_KEY", [])]:
-        if k and k not in gemini_keys:
-            gemini_keys.append(k)
+    def collect(name: str) -> list[str]:
+        out: list[str] = []
+        for k in [env_map.get(name, ""), os.environ.get(name, ""), *pool.get(name, [])]:
+            if k and k not in out:
+                out.append(k)
+        return out
 
-    for gkey in gemini_keys:
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gkey}"
-            resp = _http_post_json(url, {}, {"contents": [{"parts": [{"text": prompt}]}]}, timeout=30)
-            text = resp.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
-            if text:
-                return text, "Gemini"
-        except Exception:
-            continue
+    def try_gemini() -> tuple[str | None, str | None]:
+        for gkey in collect("GEMINI_API_KEY"):
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gkey}"
+                resp = _http_post_json(
+                    url,
+                    {},
+                    {
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"thinkingConfig": {"thinkingBudget": 0}},
+                    },
+                    timeout=30,
+                )
+                text = resp.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
+                if text:
+                    return text, "Gemini"
+            except Exception:
+                continue
+        return None, None
 
-    openai_keys: list[str] = []
-    for k in [env_map.get("OPENAI_API_KEY", ""), os.environ.get("OPENAI_API_KEY", ""), *pool.get("OPENAI_API_KEY", [])]:
-        if k and k not in openai_keys:
-            openai_keys.append(k)
+    def try_openai() -> tuple[str | None, str | None]:
+        for okey in collect("OPENAI_API_KEY"):
+            try:
+                resp = _http_post_json(
+                    "https://api.openai.com/v1/chat/completions",
+                    {"Authorization": f"Bearer {okey}"},
+                    {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": prompt}], "temperature": 0.3},
+                    timeout=30,
+                )
+                text = resp.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+                if text:
+                    return text, "OpenAI"
+            except Exception:
+                continue
+        return None, None
 
-    for okey in openai_keys:
-        try:
-            resp = _http_post_json(
-                "https://api.openai.com/v1/chat/completions",
-                {"Authorization": f"Bearer {okey}"},
-                {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": prompt}], "temperature": 0.3},
-                timeout=30,
-            )
-            text = resp.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-            if text:
-                return text, "OpenAI"
-        except Exception:
-            continue
+    def try_xai() -> tuple[str | None, str | None]:
+        for xkey in collect("XAI_API_KEY"):
+            try:
+                resp = _http_post_json(
+                    "https://api.x.ai/v1/chat/completions",
+                    {"Authorization": f"Bearer {xkey}"},
+                    {"model": "grok-3-mini", "messages": [{"role": "user", "content": prompt}], "temperature": 0.3},
+                    timeout=30,
+                )
+                text = resp.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+                if text:
+                    return text, "xAI Grok"
+            except Exception:
+                continue
+        return None, None
+
+    runners = {"gemini": try_gemini, "openai": try_openai, "xai": try_xai}
+    order = ["gemini", "openai", "xai"]
+    if pref in runners:
+        order = [pref] + [p for p in order if p != pref]
+
+    for pname in order:
+        text, prov = runners[pname]()
+        if text:
+            return text, prov
     return None, None
 
 
-def answer_followup_question(question: str, job_payload: dict) -> dict:
+def answer_followup_question(question: str, job_payload: dict, history: list[dict] | None = None) -> dict:
     topic = job_payload.get("topic", "")
     data = job_payload.get("data") or {}
     quotes = job_payload.get("quotes") or []
@@ -377,11 +522,20 @@ def answer_followup_question(question: str, job_payload: dict) -> dict:
         items = (data.get("results") or [])[:18]
         clusters = (data.get("clusters") or [])[:6]
 
+    history_block = ""
+    if history:
+        turns = history[-6:]
+        history_block = "\nLịch sử hội thoại trước đó:\n" + "\n".join(
+            f"{'Người dùng' if t.get('role') == 'user' else 'Trợ lý'}: {str(t.get('text',''))[:400]}"
+            for t in turns
+        ) + "\n"
+
     compact = [{"source": r.get("source"), "title": r.get("title"), "summary": r.get("summary"), "url": r.get("url")} for r in items]
     prompt = (
-        f"Bạn đang trả lời câu hỏi tiếp nối dựa trên dữ liệu đã thu thập về '{topic}'.\n"
-        f"Chỉ sử dụng thông tin trong dữ liệu dưới đây, trả lời ngắn gọn bằng tiếng Việt (3-5 câu hoặc gạch đầu dòng).\n"
-        f"Câu hỏi: {question}\n\n"
+        f"Bạn là trợ lý nghiên cứu trả lời câu hỏi tiếp nối dựa trên dữ liệu đã thu thập về '{topic}'.\n"
+        f"Chỉ sử dụng thông tin trong dữ liệu dưới đây, trả lời súc tích bằng tiếng Việt (markdown gạch đầu dòng dễ đọc, trích dẫn tên nguồn nếu có).\n"
+        f"{history_block}"
+        f"Câu hỏi hiện tại: {question}\n\n"
         f"Clusters: {json.dumps(clusters, ensure_ascii=False)}\n"
         f"Items: {json.dumps(compact, ensure_ascii=False)}\n"
         f"Quotes: {json.dumps(quotes[:6], ensure_ascii=False)}"
@@ -403,7 +557,6 @@ def answer_followup_question(question: str, job_payload: dict) -> dict:
     lines = ["Các thông tin liên quan nhất trong báo cáo vừa tìm được:"]
     for r in top:
         lines.append(f"• [{r.get('source','')}] {r.get('title') or r.get('url')} — {(r.get('summary') or '')[:160]}")
-    lines.append("\n(Mẹo: Thêm GEMINI_API_KEY hoặc OPENAI_API_KEY trong mục 🔑 API để AI trả lời tổng hợp tự nhiên hơn.)")
     return {"answer": "\n".join(lines), "provider": "Tìm kiếm cục bộ"}
 
 
@@ -443,7 +596,7 @@ def analyze_sentiment_and_insights(topic: str, data: dict, quotes: list[dict] | 
         for r in results[:14]
     ]
     prompt = (
-        f"Phân tích cảm xúc cộng đồng trong 30 ngày qua cho chủ đề '{topic}' dựa trên dữ liệu sau. "
+        f"Phân tích sâu cảm xúc cộng đồng, mâu thuẫn giữa các nguồn và khuyến nghị hành động trong 30 ngày qua cho chủ đề '{topic}' dựa trên dữ liệu sau. "
         f"Trả về ĐÚNG 1 JSON object hợp lệ (không markdown, không giải thích thêm) gồm các khóa:\n"
         f'- "positive_pct": số nguyên 0-100\n'
         f'- "neutral_pct": số nguyên 0-100\n'
@@ -451,7 +604,10 @@ def analyze_sentiment_and_insights(topic: str, data: dict, quotes: list[dict] | 
         f'- "verdict": chuỗi ngắn 2-4 chữ bằng tiếng Việt (vd: "Thận trọng & Phân hóa", "Rất tích cực", "Tranh cãi gay gắt")\n'
         f'- "trend": 1-2 câu tiếng Việt về xu hướng lớn nhất\n'
         f'- "opportunity": 1-2 câu tiếng Việt về điểm sáng / cơ hội nổi bật\n'
-        f'- "risk": 1-2 câu tiếng Việt về cảnh báo / rủi ro / tranh cãi chính\n\n'
+        f'- "risk": 1-2 câu tiếng Việt về cảnh báo / rủi ro / tranh cãi chính\n'
+        f'- "debates": mảng 2-3 chuỗi tiếng Việt nêu rõ điểm mâu thuẫn/tranh cãi giữa các nền tảng hoặc giữa truyền thông vs người dùng thực\n'
+        f'- "actions": mảng 3 chuỗi tiếng Việt ngắn gọn nêu 3 hành động cụ thể nên làm ngay dựa trên dữ liệu này\n'
+        f'- "suggested_questions": mảng đúng 3 câu hỏi đào sâu thông minh, ngắn gọn bằng tiếng Việt sát đúng nội dung báo cáo\n\n'
         f"Clusters: {json.dumps(clusters[:5], ensure_ascii=False)}\n"
         f"Items: {json.dumps(compact, ensure_ascii=False)}\n"
         f"Quotes: {json.dumps(quotes[:5], ensure_ascii=False)}"
@@ -464,6 +620,9 @@ def analyze_sentiment_and_insights(topic: str, data: dict, quotes: list[dict] | 
             pos = max(0, min(100, int(obj.get("positive_pct", 33))))
             neg = max(0, min(100, int(obj.get("negative_pct", 33))))
             neu = max(0, 100 - pos - neg)
+            debates = [str(x).strip() for x in (obj.get("debates") or []) if str(x).strip()][:3]
+            actions = [str(x).strip() for x in (obj.get("actions") or []) if str(x).strip()][:3]
+            sq = [str(x).strip() for x in (obj.get("suggested_questions") or []) if str(x).strip()][:3]
             return {
                 "positive_pct": pos,
                 "neutral_pct": neu,
@@ -472,6 +631,9 @@ def analyze_sentiment_and_insights(topic: str, data: dict, quotes: list[dict] | 
                 "trend": str(obj.get("trend") or ""),
                 "opportunity": str(obj.get("opportunity") or ""),
                 "risk": str(obj.get("risk") or ""),
+                "debates": debates,
+                "actions": actions,
+                "suggested_questions": sq,
                 "provider": provider or "AI",
             }
         except Exception:
@@ -546,6 +708,18 @@ def analyze_sentiment_and_insights(topic: str, data: dict, quotes: list[dict] | 
         "trend": trend_text,
         "opportunity": opp_text,
         "risk": risk_text,
+        "debates": [
+            f"Góc nhìn đa nền tảng đang phân hóa ({pos_pct}% tích cực vs {neg_pct}% lo ngại) xung quanh {topic}."
+        ],
+        "actions": [
+            f"Đối chiếu các nguồn có tương tác cao nhất trước khi ra quyết định về {topic}.",
+            "Theo dõi thêm bình luận cộng đồng thực tế thay vì chỉ đọc tiêu đề tin tức.",
+        ],
+        "suggested_questions": [
+            f"Cộng đồng đang tranh cãi gay gắt nhất điều gì về {topic}?",
+            f"Những con số hoặc sự kiện quan trọng nhất của {topic} trong tháng qua?",
+            f"Nếu theo dõi {topic}, cần lưu ý rủi ro nào trước tiên?",
+        ],
         "provider": "Phân tích tự động",
     }
 
@@ -998,10 +1172,14 @@ def build_research_args(
     days: int = 30,
     register: str = "default",
     corpus_dir: str = "",
+    x_handle: str = "",
     hiring_signals: bool = False,
     competitors: int = 0,
     competitors_list: str = "",
 ) -> list[str]:
+    clean_handle = x_handle.strip().lstrip("@")
+    if not clean_handle and re.match(r"^@[A-Za-z0-9_]{1,20}$", topic.strip()):
+        clean_handle = topic.strip().lstrip("@")
     args = [
         topic,
         "--emit=json",
@@ -1022,6 +1200,8 @@ def build_research_args(
         p = Path(corpus_dir.strip()).expanduser()
         if p.is_dir():
             args.extend(["--corpus", str(p.resolve())])
+    if clean_handle:
+        args.extend(["--x-handle", clean_handle])
     if hiring_signals:
         args.append("--hiring-signals")
     if competitors_list.strip():
@@ -1053,12 +1233,13 @@ def run_research_worker(
     days: int = 30,
     register: str = "default",
     corpus_dir: str = "",
+    x_handle: str = "",
 ) -> None:
     try:
         started_at = JOBS[job_id]["started_at"]
         data, exhausted = execute_engine_command(
             job_id,
-            build_research_args(topic, depth, sources, days=days, register=register, corpus_dir=corpus_dir),
+            build_research_args(topic, depth, sources, days=days, register=register, corpus_dir=corpus_dir, x_handle=x_handle),
             lambda l: append_job_log(job_id, l),
         )
         append_job_log(job_id, "Đang tạo tóm tắt tiếng Việt (nếu có AI key)...")
@@ -1376,6 +1557,231 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans
 </html>"""
 
 
+def build_export_csv(job: dict) -> bytes:
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Nguồn", "Tiêu đề", "Ngày đăng", "Lượt xem", "Lượt thích / Điểm", "Bình luận", "Tóm tắt", "Link"])
+
+    def write_results(items: list[dict], prefix: str = "") -> None:
+        for r in items:
+            eng = r.get("engagement") or {}
+            views = eng.get("views") or 0
+            likes = eng.get("likes") or eng.get("score") or eng.get("points") or 0
+            cmts = eng.get("num_comments") or eng.get("comments") or 0
+            src = f"{prefix}{r.get('source', '')}"
+            writer.writerow([
+                src,
+                r.get("title") or r.get("url") or "",
+                (r.get("published_at") or "")[:10],
+                views,
+                likes,
+                cmts,
+                (r.get("summary") or "").replace("\n", " "),
+                r.get("url") or "",
+            ])
+
+    data = job.get("data") or {}
+    if job.get("mode") == "compare":
+        write_results((data.get("a") or {}).get("results") or [], "[A] ")
+        write_results((data.get("b") or {}).get("results") or [], "[B] ")
+    elif job.get("mode") == "company_competitors":
+        for ent in (data.get("results") or []):
+            write_results((ent.get("report") or {}).get("results") or [], f"[{ent.get('entity','')}] ")
+    else:
+        write_results(data.get("results") or [])
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+
+def build_export_slides(job: dict) -> str:
+    import html as html_lib
+
+    esc = html_lib.escape
+    topic = esc(job.get("topic", "last30days"))
+    data = job.get("data") or {}
+    ai = job.get("ai_summary") or {}
+    ins = job.get("insights") or {}
+    quotes = job.get("quotes") or []
+
+    if job.get("mode") == "compare":
+        results = ((data.get("a") or {}).get("results") or []) + ((data.get("b") or {}).get("results") or [])
+        clusters = ((data.get("a") or {}).get("clusters") or [])[:3] + ((data.get("b") or {}).get("clusters") or [])[:3]
+    else:
+        results = data.get("results") or []
+        clusters = data.get("clusters") or []
+
+    total_views = sum(int((r.get("engagement") or {}).get("views") or 0) for r in results)
+    total_likes = sum(int((r.get("engagement") or {}).get("likes") or (r.get("engagement") or {}).get("score") or (r.get("engagement") or {}).get("points") or 0) for r in results)
+
+    slides: list[str] = []
+    # Slide 1: Cover
+    slides.append(f"""
+    <section class="slide cover">
+      <div class="kicker">BÁO CÁO CỘNG ĐỒNG 30 NGÀY QUA • LAST30DAYS</div>
+      <h1>{topic}</h1>
+      <div class="kpi-row">
+        <div class="kpi"><strong>{len(results)}</strong><span>Nguồn thảo luận</span></div>
+        <div class="kpi"><strong>{total_views:,}</strong><span>Tổng lượt xem</span></div>
+        <div class="kpi"><strong>{total_likes:,}</strong><span>Lượt thích / Điểm</span></div>
+      </div>
+      <div class="foot-note">Tạo ngày {time.strftime("%d/%m/%Y %H:%M")} • Nhấn phím ← → để chuyển slide</div>
+    </section>""")
+
+    # Slide 2: Executive Brief
+    if ai.get("text"):
+        slides.append(f"""
+        <section class="slide">
+          <div class="kicker">TÓM TẮT ĐIỀU HÀNH ({esc(ai.get('provider') or 'AI')})</div>
+          <h2>Bức tranh nhanh trong 10 giây</h2>
+          <div class="brief-text">{esc(ai['text'])}</div>
+        </section>""")
+
+    # Slide 3: Sentiment + 3 Pillars
+    if ins:
+        pos = int(ins.get("positive_pct", 33))
+        neu = int(ins.get("neutral_pct", 34))
+        neg = int(ins.get("negative_pct", 33))
+        slides.append(f"""
+        <section class="slide">
+          <div class="kicker">NHỊP CẢM XÚC CỘNG ĐỒNG • {esc(ins.get('verdict') or '')}</div>
+          <h2>Xu hướng, Cơ hội &amp; Rủi ro</h2>
+          <div class="sbar">
+            <div style="width:{pos}%;background:#10b981"></div>
+            <div style="width:{neu}%;background:#94a3b8"></div>
+            <div style="width:{neg}%;background:#f43f5e"></div>
+          </div>
+          <div class="slegend">Tích cực {pos}% • Trung lập {neu}% • Lo ngại {neg}%</div>
+          <div class="cols3">
+            <div class="box"><h3>📈 Xu hướng chính</h3><p>{esc(ins.get('trend') or '')}</p></div>
+            <div class="box"><h3>💡 Cơ hội</h3><p>{esc(ins.get('opportunity') or '')}</p></div>
+            <div class="box"><h3>⚠️ Rủi ro</h3><p>{esc(ins.get('risk') or '')}</p></div>
+          </div>
+        </section>""")
+
+    # Slide 4: Debates & Actions
+    debates = ins.get("debates") or []
+    actions = ins.get("actions") or []
+    if debates or actions:
+        d_li = "".join(f"<li>{esc(x)}</li>" for x in debates)
+        a_li = "".join(f"<li>{esc(x)}</li>" for x in actions)
+        slides.append(f"""
+        <section class="slide">
+          <div class="kicker">GÓC NHÌN PHẢN BIỆN &amp; HÀNH ĐỘNG</div>
+          <h2>Mâu thuẫn đa nguồn &amp; Khuyến nghị</h2>
+          <div class="cols2">
+            <div class="box"><h3>⚖️ Điểm tranh cãi giữa các nguồn</h3><ul>{d_li}</ul></div>
+            <div class="box"><h3>🎯 Khuyến nghị hành động</h3><ul>{a_li}</ul></div>
+          </div>
+        </section>""")
+
+    # Slide 5: Top Stories
+    if clusters:
+        c_cards = "".join(
+            f'<div class="box"><h3>{i+1}. {esc(c.get("title",""))}</h3><p>{esc((c.get("summary") or "")[:220])}</p></div>'
+            for i, c in enumerate(clusters[:4])
+        )
+        slides.append(f"""
+        <section class="slide">
+          <div class="kicker">CÂU CHUYỆN ĐÁNG CHÚ Ý</div>
+          <h2>Các chủ đề dẫn dắt tháng qua</h2>
+          <div class="cols2">{c_cards}</div>
+        </section>""")
+
+    # Slide 6: Community Quotes
+    if quotes:
+        q_cards = "".join(
+            f'<blockquote class="qbox"><p>“{esc(q.get("text",""))}”</p><footer>{esc(q.get("author",""))}</footer></blockquote>'
+            for q in quotes[:4]
+        )
+        slides.append(f"""
+        <section class="slide">
+          <div class="kicker">TIẾNG NÓI NGƯỜI DÙNG THỰC</div>
+          <h2>Cộng đồng đang nói gì?</h2>
+          <div class="cols2">{q_cards}</div>
+        </section>""")
+
+    # Slide 7: Top Links
+    links_li = "".join(
+        f'<li><span class="tag">{esc(r.get("source",""))}</span> <a href="{esc(r.get("url",""))}" target="_blank">{esc(r.get("title") or r.get("url",""))}</a></li>'
+        for r in results[:8]
+    )
+    slides.append(f"""
+    <section class="slide">
+      <div class="kicker">NGUỒN THAM KHẢO CHÍNH</div>
+      <h2>Top đường dẫn nổi bật</h2>
+      <ul class="ref-list">{links_li}</ul>
+    </section>""")
+
+    return f"""<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<title>Slides — {topic}</title>
+<style>
+* {{ box-sizing: border-box; }}
+body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b0d12; color: #f3f4f6; overflow: hidden; }}
+.deck {{ width: 100vw; height: 100vh; position: relative; }}
+.slide {{ position: absolute; inset: 0; padding: 56px 76px; display: none; flex-direction: column; justify-content: center; background: radial-gradient(ellipse 80% 55% at 50% -10%, rgba(99,102,241,0.22), #0b0d12 70%); }}
+.slide.active {{ display: flex; }}
+.kicker {{ font-size: 13px; font-weight: 800; letter-spacing: 0.1em; color: #818cf8; margin-bottom: 12px; }}
+h1 {{ font-size: 52px; margin: 0 0 28px; line-height: 1.15; max-width: 960px; }}
+h2 {{ font-size: 34px; margin: 0 0 22px; }}
+h3 {{ font-size: 18px; margin: 0 0 10px; color: #fff; }}
+.kpi-row {{ display: flex; gap: 28px; margin-bottom: 32px; flex-wrap: wrap; }}
+.kpi {{ background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; padding: 18px 26px; min-width: 190px; }}
+.kpi strong {{ display: block; font-size: 34px; color: #fff; }}
+.kpi span {{ font-size: 13px; color: #9ca3af; }}
+.brief-text {{ font-size: 20px; line-height: 1.7; white-space: pre-wrap; max-width: 980px; color: #e2e8f0; background: rgba(255,255,255,0.04); padding: 26px 30px; border-radius: 18px; border-left: 4px solid #818cf8; overflow-y: auto; max-height: 66vh; }}
+.sbar {{ height: 14px; border-radius: 999px; overflow: hidden; display: flex; gap: 3px; margin-bottom: 10px; max-width: 720px; }}
+.slegend {{ font-size: 14px; color: #9ca3af; margin-bottom: 24px; }}
+.cols3 {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }}
+.cols2 {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }}
+.box {{ background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; padding: 20px 22px; }}
+.box p, .box li {{ font-size: 16px; line-height: 1.6; color: #cbd5e1; margin: 0 0 8px; }}
+.box ul {{ padding-left: 18px; margin: 0; }}
+.qbox {{ margin: 0; background: rgba(251,191,36,0.08); border-left: 4px solid #fbbf24; border-radius: 14px; padding: 20px 22px; }}
+.qbox p {{ font-size: 17px; font-style: italic; margin: 0 0 10px; color: #fef3c7; }}
+.qbox footer {{ font-size: 13px; color: #9ca3af; }}
+.ref-list {{ list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 12px; }}
+.ref-list a {{ color: #93c5fd; text-decoration: none; font-size: 17px; }}
+.tag {{ background: rgba(129,140,248,0.2); color: #c7d2fe; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; margin-right: 8px; }}
+.foot-note {{ position: absolute; bottom: 26px; left: 76px; font-size: 13px; color: #64748b; }}
+.controls {{ position: fixed; right: 28px; bottom: 22px; display: flex; align-items: center; gap: 10px; z-index: 20; }}
+.controls button {{ background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }}
+.controls button:hover {{ background: rgba(129,140,248,0.35); }}
+@media print {{
+  body {{ overflow: visible; background: #0b0d12; }}
+  .slide {{ position: relative; display: flex !important; page-break-after: always; height: 100vh; }}
+  .controls {{ display: none; }}
+}}
+</style>
+</head>
+<body>
+<div class="deck">{"".join(slides)}</div>
+<div class="controls">
+  <button onclick="go(-1)">← Trước</button>
+  <span id="counter" style="font-size:13px;color:#9ca3af">1 / {len(slides)}</span>
+  <button onclick="go(1)">Sau →</button>
+  <button onclick="window.print()">🖨️ In PDF</button>
+</div>
+<script>
+const slides = Array.from(document.querySelectorAll('.slide'));
+let idx = 0;
+function show(i) {{
+  idx = Math.max(0, Math.min(slides.length - 1, i));
+  slides.forEach((s, n) => s.classList.toggle('active', n === idx));
+  document.getElementById('counter').textContent = (idx + 1) + ' / ' + slides.length;
+}}
+function go(d) {{ show(idx + d); }}
+document.addEventListener('keydown', (e) => {{
+  if (e.key === 'ArrowRight' || e.key === ' ') go(1);
+  if (e.key === 'ArrowLeft') go(-1);
+}});
+show(0);
+</script>
+</body>
+</html>"""
+
+
 class AppHandler(BaseHTTPRequestHandler):
     server_version = "Last30DaysApp/2.0"
 
@@ -1439,8 +1845,10 @@ class AppHandler(BaseHTTPRequestHandler):
                 has_ai = bool(
                     env_map.get("GEMINI_API_KEY")
                     or env_map.get("OPENAI_API_KEY")
+                    or env_map.get("XAI_API_KEY")
                     or os.environ.get("GEMINI_API_KEY")
                     or os.environ.get("OPENAI_API_KEY")
+                    or os.environ.get("XAI_API_KEY")
                 )
                 self._send_json(
                     {
@@ -1493,19 +1901,35 @@ class AppHandler(BaseHTTPRequestHandler):
             self._send_json(get_schedule_status())
             return
 
-        if path.startswith("/api/jobs/") and path.endswith("/export-html"):
-            job_id = path[len("/api/jobs/"):-len("/export-html")]
+        if path == "/api/settings":
+            self._send_json(load_settings())
+            return
+
+        if path.startswith("/api/jobs/") and (path.endswith("/export-html") or path.endswith("/export-csv") or path.endswith("/export-slides")):
+            kind = "csv" if path.endswith("/export-csv") else "slides" if path.endswith("/export-slides") else "html"
+            suffix = f"/export-{kind}"
+            job_id = path[len("/api/jobs/"):-len(suffix)]
             with JOBS_LOCK:
                 job = JOBS.get(job_id)
                 if not job or job.get("status") != "done":
                     self.send_error(HTTPStatus.NOT_FOUND, "Job not ready")
                     return
-                html_doc = build_export_html(job)
                 slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", job.get("topic", "report")).strip("-") or "report"
-            body = html_doc.encode("utf-8")
+                if kind == "csv":
+                    body = build_export_csv(job)
+                    ctype = "text/csv; charset=utf-8"
+                    disp = f'attachment; filename="last30days-{slug[:40]}.csv"'
+                elif kind == "slides":
+                    body = build_export_slides(job).encode("utf-8")
+                    ctype = "text/html; charset=utf-8"
+                    disp = f'inline; filename="last30days-slides-{slug[:40]}.html"'
+                else:
+                    body = build_export_html(job).encode("utf-8")
+                    ctype = "text/html; charset=utf-8"
+                    disp = f'attachment; filename="last30days-{slug[:40]}.html"'
             self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Disposition", f'attachment; filename="last30days-{slug[:40]}.html"')
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Disposition", disp)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -1568,19 +1992,31 @@ class AppHandler(BaseHTTPRequestHandler):
             self._send_json({"rich": rich_items, "md": md_items})
             return
 
-        if path.startswith("/api/history/rich/") and path.endswith("/export-html"):
-            rich_id = unquote(path[len("/api/history/rich/"):-len("/export-html")])
+        if path.startswith("/api/history/rich/") and (path.endswith("/export-html") or path.endswith("/export-csv") or path.endswith("/export-slides")):
+            kind = "csv" if path.endswith("/export-csv") else "slides" if path.endswith("/export-slides") else "html"
+            suffix = f"/export-{kind}"
+            rich_id = unquote(path[len("/api/history/rich/"):-len(suffix)])
             target = (CACHE_DIR / f"{rich_id}.json").resolve()
             if CACHE_DIR.resolve() not in target.parents or not target.is_file():
                 self.send_error(HTTPStatus.NOT_FOUND, "Report not found")
                 return
             saved = json.loads(target.read_text(encoding="utf-8"))
-            html_doc = build_export_html(saved)
             slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", saved.get("topic", "report")).strip("-") or "report"
-            body = html_doc.encode("utf-8")
+            if kind == "csv":
+                body = build_export_csv(saved)
+                ctype = "text/csv; charset=utf-8"
+                disp = f'attachment; filename="last30days-{slug[:40]}.csv"'
+            elif kind == "slides":
+                body = build_export_slides(saved).encode("utf-8")
+                ctype = "text/html; charset=utf-8"
+                disp = f'inline; filename="last30days-slides-{slug[:40]}.html"'
+            else:
+                body = build_export_html(saved).encode("utf-8")
+                ctype = "text/html; charset=utf-8"
+                disp = f'attachment; filename="last30days-{slug[:40]}.html"'
             self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Disposition", f'attachment; filename="last30days-{slug[:40]}.html"')
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Disposition", disp)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -1726,10 +2162,23 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(exc)}, status=400)
             return
 
+        if parsed.path == "/api/settings":
+            self._send_json(save_settings(body))
+            return
+
+        if parsed.path == "/api/keys/test":
+            key_name = str(body.get("key_name", "")).strip()
+            if key_name not in ALLOWED_KEY_NAMES:
+                self._send_json({"ok": False, "message": "Key không hợp lệ"}, status=400)
+                return
+            self._send_json(test_api_key(key_name))
+            return
+
         if parsed.path == "/api/ask":
             question = str(body.get("question", "")).strip()
             job_id = str(body.get("job_id", "")).strip()
             rich_data = body.get("job_payload")
+            history = body.get("history") or []
             if not question:
                 self._send_json({"error": "Vui lòng nhập câu hỏi"}, status=400)
                 return
@@ -1740,7 +2189,7 @@ class AppHandler(BaseHTTPRequestHandler):
             if not payload:
                 self._send_json({"error": "Không tìm thấy dữ liệu báo cáo để hỏi"}, status=404)
                 return
-            self._send_json(answer_followup_question(question, payload))
+            self._send_json(answer_followup_question(question, payload, history=history))
             return
 
         if parsed.path == "/api/translate":
@@ -1987,6 +2436,9 @@ class AppHandler(BaseHTTPRequestHandler):
             days = int(body.get("days", 30) or 30)
             register = str(body.get("register", "default")).strip().lower()
             corpus_dir = str(body.get("corpus_dir", "")).strip()
+            x_handle = str(body.get("x_handle", "")).strip()
+            if not topic and x_handle:
+                topic = f"@{x_handle.lstrip('@')}"
             if not topic:
                 self._send_json({"error": "Vui lòng nhập chủ đề cần nghiên cứu"}, status=400)
                 return
@@ -2014,7 +2466,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
             threading.Thread(
                 target=run_research_worker,
-                args=(job_id, topic, depth, sources, days, register, corpus_dir),
+                args=(job_id, topic, depth, sources, days, register, corpus_dir, x_handle),
                 daemon=True,
             ).start()
             self._send_json({"job_id": job_id}, status=202)

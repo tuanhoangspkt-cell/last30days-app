@@ -1803,3 +1803,27 @@ body.dark .source-polymarket { color: #34d399; }
   .delta-grid { grid-template-columns: 1fr; }
   .health-trigger { display: none; }
 }
+
+.source-x { background: rgba(14, 165, 233, 0.13); color: #0284c7; }
+body.dark .source-x { color: #38bdf8; }
+
+.debates-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.debate-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13.5px;
+  color: var(--text-soft);
+  line-height: 1.55;
+}
+
+@media (max-width: 760px) {
+  .debates-grid { grid-template-columns: 1fr; }
+}

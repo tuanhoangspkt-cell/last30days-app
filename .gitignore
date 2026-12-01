@@ -3,6 +3,7 @@ usage.json
 watchlist.json
 bookmarks.json
 key_pool.json
+settings.json
 .env
 *.env
 

@@ -1,4 +1,5 @@
 const SOURCE_META = {
+  x: { label: "X / Twitter", color: "#0ea5e9" },
   tiktok: { label: "TikTok", color: "#ec4899" },
   youtube: { label: "YouTube", color: "#ef4444" },
   reddit: { label: "Reddit", color: "#f97316" },
@@ -12,7 +13,7 @@ const SOURCE_META = {
 };
 
 const VIDEO_SOURCES = new Set(["tiktok", "youtube", "instagram"]);
-const DISC_SOURCES = new Set(["reddit", "hackernews", "threads", "polymarket", "github"]);
+const DISC_SOURCES = new Set(["x", "reddit", "hackernews", "threads", "polymarket", "github"]);
 
 let currentMode = "single";
 let currentDepth = "default";
@@ -24,6 +25,7 @@ let activeFilter = "all";
 let pollTimer = null;
 let savedBookmarkUrls = new Set();
 let allBookmarksCache = [];
+let qaHistory = [];
 
 const $ = (id) => document.getElementById(id);
 
@@ -54,6 +56,8 @@ const toggleAdvancedBtn = $("toggleAdvancedBtn");
 const advancedOptionsRow = $("advancedOptionsRow");
 const daysSelect = $("daysSelect");
 const registerSelect = $("registerSelect");
+const aiProviderSelect = $("aiProviderSelect");
+const xHandleInput = $("xHandleInput");
 const corpusDirInput = $("corpusDirInput");
 const checkCorpusBtn = $("checkCorpusBtn");
 const corpusStatus = $("corpusStatus");
@@ -127,6 +131,8 @@ const studioTextarea = $("studioTextarea");
 const copyStudioBtn = $("copyStudioBtn");
 
 const followupBox = $("followupBox");
+const qaChipsRow = $("qaChipsRow");
+const clearQaBtn = $("clearQaBtn");
 const followupForm = $("followupForm");
 const followupInput = $("followupInput");
 const followupBtn = $("followupBtn");
@@ -138,6 +144,8 @@ const cntAll = $("cntAll");
 
 const translateViBtn = $("translateViBtn");
 const pinWatchlistBtn = $("pinWatchlistBtn");
+const exportSlidesBtn = $("exportSlidesBtn");
+const exportCsvBtn = $("exportCsvBtn");
 const exportHtmlBtn = $("exportHtmlBtn");
 const printPdfBtn = $("printPdfBtn");
 const copySummaryBtn = $("copySummaryBtn");
@@ -357,6 +365,41 @@ async function loadHealth() {
   } catch (_) {}
 }
 
+const AI_PROVIDER_LABELS = {
+  auto: "Tự động (Gemini → OpenAI → Grok)",
+  gemini: "Google Gemini 2.5",
+  openai: "OpenAI GPT-4o mini",
+  xai: "xAI Grok",
+};
+
+async function loadSettings() {
+  try {
+    const res = await fetch("/api/settings");
+    const data = await res.json();
+    if (aiProviderSelect && data.ai_provider) {
+      aiProviderSelect.value = data.ai_provider;
+    }
+  } catch (_) {}
+}
+
+if (aiProviderSelect) {
+  aiProviderSelect.addEventListener("change", async () => {
+    const val = aiProviderSelect.value;
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ai_provider: val }),
+      });
+      if (res.ok) {
+        showToast(`Đã chọn AI ưu tiên: ${AI_PROVIDER_LABELS[val] || val}`, "bot");
+      }
+    } catch (err) {
+      showToast(err.message, "alert-circle");
+    }
+  });
+}
+
 async function loadHomeRecent() {
   try {
     const res = await fetch("/api/history");
@@ -412,6 +455,7 @@ function getAdvancedOpts() {
     days: Number(daysSelect ? daysSelect.value : 30) || 30,
     register: registerSelect ? registerSelect.value : "default",
     corpus_dir: corpusDirInput ? corpusDirInput.value.trim() : "",
+    x_handle: xHandleInput ? xHandleInput.value.trim() : "",
   };
 }
 
@@ -419,7 +463,14 @@ async function startResearch(topic, depth = currentDepth) {
   switchMode("single");
   topicInput.value = topic;
   const opts = getAdvancedOpts();
-  await launchJob("/api/research", { topic, depth, sources: getSelectedSourcesList(), ...opts }, `Đang tổng hợp: "${topic}"`);
+  const payload = {
+    topic,
+    depth,
+    sources: getSelectedSourcesList(),
+    ...opts,
+    x_handle: topic.startsWith("@") ? topic : "",
+  };
+  await launchJob("/api/research", payload, `Đang tổng hợp: "${topic}"`);
 }
 
 searchForm.addEventListener("submit", async (e) => {
@@ -453,8 +504,9 @@ searchForm.addEventListener("submit", async (e) => {
     await launchJob("/api/trending", { domain, depth: currentDepth }, label);
   } else {
     const topic = topicInput.value.trim();
-    if (!topic) return;
-    await launchJob("/api/research", { topic, depth: currentDepth, sources, ...opts }, `Đang tổng hợp: "${topic}"`);
+    if (!topic && !opts.x_handle) return;
+    const displayLabel = topic || `@${opts.x_handle.replace(/^@+/, "")}`;
+    await launchJob("/api/research", { topic, depth: currentDepth, sources, ...opts }, `Đang tổng hợp: "${displayLabel}"`);
   }
 });
 
@@ -611,7 +663,7 @@ function renderBrief(aiSummary, clusters) {
     aiSummaryCard.classList.remove("hidden");
     aiProviderBadge.textContent = "Tóm tắt tự động";
     const items = clusters.slice(0, 4).map((c) => `<li><strong>${escapeHtml(c.title)}</strong></li>`).join("");
-    aiSummaryBody.innerHTML = `<ul>${items}</ul><p class="muted" style="margin-top:10px">Thêm <strong>GEMINI_API_KEY</strong> hoặc <strong>OPENAI_API_KEY</strong> trong mục API để nhận tóm tắt phân tích chuyên sâu bằng AI.</p>`;
+    aiSummaryBody.innerHTML = `<ul>${items}</ul><p class="muted" style="margin-top:10px">Thêm <strong>GEMINI_API_KEY</strong>, <strong>OPENAI_API_KEY</strong> hoặc <strong>XAI_API_KEY</strong> trong mục API để nhận tóm tắt phân tích chuyên sâu bằng AI.</p>`;
   } else {
     aiSummaryCard.classList.add("hidden");
   }
@@ -656,6 +708,38 @@ function buildItemCard(item) {
   `;
 }
 
+const DEFAULT_QA_CHIPS = [
+  { label: "Khen / chê gì nhất?", q: "Cộng đồng đang khen hay chê điểm gì nhiều nhất?" },
+  { label: "Con số & mức giá?", q: "Những con số, mức giá hoặc sự kiện đáng chú ý nhất là gì?" },
+  { label: "3 rủi ro lớn nhất?", q: "Tóm tắt 3 rủi ro hoặc tranh cãi lớn nhất" },
+];
+
+function renderSmartQaChips(questions) {
+  if (!qaChipsRow) return;
+  const qs = Array.isArray(questions) ? questions.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 3) : [];
+  const chips = qs.length ? qs.map((q) => ({ label: q, q })) : DEFAULT_QA_CHIPS;
+  qaChipsRow.innerHTML = chips
+    .map((c) => `<button type="button" class="qa-chip" data-q="${escapeHtml(c.q)}">${escapeHtml(c.label)}</button>`)
+    .join("");
+  qaChipsRow.querySelectorAll(".qa-chip").forEach((btn) => {
+    btn.addEventListener("click", () => askFollowup(btn.dataset.q));
+  });
+}
+
+function resetQaSession(suggestedQuestions = null) {
+  qaHistory = [];
+  if (followupAnswers) followupAnswers.innerHTML = "";
+  if (clearQaBtn) clearQaBtn.classList.add("hidden");
+  renderSmartQaChips(suggestedQuestions);
+}
+
+function setExportActionsVisible({ slides = true, csv = true, html = true, copy = true } = {}) {
+  if (exportSlidesBtn) exportSlidesBtn.classList.toggle("hidden", !slides);
+  if (exportCsvBtn) exportCsvBtn.classList.toggle("hidden", !csv);
+  if (exportHtmlBtn) exportHtmlBtn.classList.toggle("hidden", !html);
+  if (copySummaryBtn) copySummaryBtn.classList.toggle("hidden", !copy);
+}
+
 function renderInsights(insights) {
   if (!insights) {
     insightsBlock.classList.add("hidden");
@@ -664,6 +748,29 @@ function renderInsights(insights) {
   const pos = Number(insights.positive_pct || 0);
   const neu = Number(insights.neutral_pct || 0);
   const neg = Number(insights.negative_pct || 0);
+  const debates = Array.isArray(insights.debates) ? insights.debates.map((x) => String(x || "").trim()).filter(Boolean) : [];
+  const actions = Array.isArray(insights.actions) ? insights.actions.map((x) => String(x || "").trim()).filter(Boolean) : [];
+  const debatesHtml =
+    debates.length || actions.length
+      ? `
+    <div class="debates-grid">
+      <div class="insight-pill-card">
+        <div class="insight-card-head">
+          <span class="insight-icon tint-amber"><i data-lucide="scale"></i></span>
+          <span class="insight-label">Điểm mâu thuẫn / Tranh cãi</span>
+        </div>
+        ${debates.length ? `<ul class="debate-list">${debates.map((d) => `<li>${escapeHtml(d)}</li>`).join("")}</ul>` : `<p class="muted">Chưa ghi nhận tranh cãi rõ rệt giữa các nguồn.</p>`}
+      </div>
+      <div class="insight-pill-card">
+        <div class="insight-card-head">
+          <span class="insight-icon tint-indigo"><i data-lucide="target"></i></span>
+          <span class="insight-label">Khuyến nghị hành động</span>
+        </div>
+        ${actions.length ? `<ul class="debate-list">${actions.map((a) => `<li>${escapeHtml(a)}</li>`).join("")}</ul>` : `<p class="muted">Tiếp tục theo dõi thêm phản hồi cộng đồng.</p>`}
+      </div>
+    </div>`
+      : "";
+
   insightsBlock.innerHTML = `
     <div class="sentiment-card">
       <div class="sentiment-head">
@@ -705,8 +812,12 @@ function renderInsights(insights) {
         <p class="insight-text">${escapeHtml(insights.risk || "")}</p>
       </div>
     </div>
+    ${debatesHtml}
   `;
   insightsBlock.classList.remove("hidden");
+  if (Array.isArray(insights.suggested_questions) && insights.suggested_questions.length) {
+    renderSmartQaChips(insights.suggested_questions);
+  }
   refreshIcons();
 }
 
@@ -802,8 +913,9 @@ function renderReport(report, elapsed, aiSummary, quotes, insights) {
   pinWatchlistBtn.classList.remove("hidden");
   translateViBtn.classList.remove("hidden");
   translateViBtn.innerHTML = `<i data-lucide="languages"></i><span>Dịch VI</span>`;
+  setExportActionsVisible({ slides: true, csv: true, html: true, copy: true });
   followupBox.classList.remove("hidden");
-  followupAnswers.innerHTML = "";
+  resetQaSession(insights && insights.suggested_questions ? insights.suggested_questions : null);
   switchResultTab("overview");
 
   resultTopic.textContent = report.query;
@@ -895,8 +1007,9 @@ function renderCompareReport(job) {
   compareResultsContainer.classList.remove("hidden");
   pinWatchlistBtn.classList.add("hidden");
   translateViBtn.classList.add("hidden");
+  setExportActionsVisible({ slides: true, csv: true, html: true, copy: true });
   followupBox.classList.remove("hidden");
-  followupAnswers.innerHTML = "";
+  resetQaSession(null);
 
   const a = (job.data && job.data.a) || {};
   const b = (job.data && job.data.b) || {};
@@ -942,6 +1055,7 @@ function renderTrendingReport(job) {
   trendingResultsContainer.classList.remove("hidden");
   pinWatchlistBtn.classList.add("hidden");
   translateViBtn.classList.add("hidden");
+  setExportActionsVisible({ slides: false, csv: false, html: true, copy: true });
   followupBox.classList.add("hidden");
 
   const rep = job.data || {};
@@ -992,6 +1106,7 @@ function renderBatchReport(job) {
   batchResultsContainer.classList.remove("hidden");
   pinWatchlistBtn.classList.add("hidden");
   translateViBtn.classList.add("hidden");
+  setExportActionsVisible({ slides: false, csv: false, html: false, copy: false });
   followupBox.classList.add("hidden");
 
   const items = (job.data && job.data.items) || [];
@@ -1023,6 +1138,7 @@ function renderCompanyCompetitors(job) {
   competitorsResultsContainer.classList.remove("hidden");
   pinWatchlistBtn.classList.add("hidden");
   translateViBtn.classList.add("hidden");
+  setExportActionsVisible({ slides: false, csv: true, html: true, copy: true });
   followupBox.classList.add("hidden");
 
   const entities = (job.data && job.data.results) || [];
@@ -1069,6 +1185,7 @@ function renderDiffReport(diff) {
   competitorsResultsContainer.classList.add("hidden");
   pinWatchlistBtn.classList.add("hidden");
   translateViBtn.classList.add("hidden");
+  setExportActionsVisible({ slides: false, csv: false, html: false, copy: false });
   followupBox.classList.add("hidden");
   diffResultsContainer.classList.remove("hidden");
 
@@ -1179,6 +1296,18 @@ feedSortSelect.addEventListener("change", () => {
   if (currentReport) renderResultsList(currentReport.results || []);
 });
 
+exportSlidesBtn.addEventListener("click", () => {
+  if (!currentJob) return;
+  let url = "";
+  if (currentJob.id) url = `/api/jobs/${currentJob.id}/export-slides`;
+  else if (currentJob.rich_id) url = `/api/history/rich/${encodeURIComponent(currentJob.rich_id)}/export-slides`;
+  if (url) window.open(url, "_blank", "noopener");
+});
+exportCsvBtn.addEventListener("click", () => {
+  if (!currentJob) return;
+  if (currentJob.id) window.location.href = `/api/jobs/${currentJob.id}/export-csv`;
+  else if (currentJob.rich_id) window.location.href = `/api/history/rich/${encodeURIComponent(currentJob.rich_id)}/export-csv`;
+});
 exportHtmlBtn.addEventListener("click", () => {
   if (!currentJob) return;
   if (currentJob.id) window.location.href = `/api/jobs/${currentJob.id}/export-html`;
@@ -1238,24 +1367,51 @@ translateViBtn.addEventListener("click", async () => {
 async function askFollowup(question) {
   if (!question || !currentJob) return;
   followupBtn.disabled = true;
+  const pending = document.createElement("div");
+  pending.className = "qa-item";
+  pending.innerHTML = `
+    <div class="story-top" style="margin-bottom:6px">
+      <strong style="font-size:14px">${escapeHtml(question)}</strong>
+      <span class="provider-pill">Đang phân tích...</span>
+    </div>
+    <div class="muted">AI đang đọc báo cáo &amp; ngữ cảnh cuộc trò chuyện...</div>
+  `;
+  followupAnswers.appendChild(pending);
+  followupInput.value = "";
   try {
     const res = await fetch("/api/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, job_id: currentJob.id || "", job_payload: currentJob }),
+      body: JSON.stringify({
+        question,
+        job_id: currentJob.id || "",
+        job_payload: currentJob,
+        history: qaHistory,
+      }),
     });
     const data = await res.json();
-    const div = document.createElement("div");
-    div.className = "qa-item";
-    div.innerHTML = `
+    const answerText = data.answer || data.error || "";
+    pending.innerHTML = `
       <div class="story-top" style="margin-bottom:6px">
         <strong style="font-size:14px">${escapeHtml(question)}</strong>
         <span class="provider-pill">${escapeHtml(data.provider || "")}</span>
       </div>
-      <div class="prose-body">${renderMarkdownSafe(data.answer || data.error || "")}</div>
+      <div class="prose-body">${renderMarkdownSafe(answerText)}</div>
     `;
-    followupAnswers.prepend(div);
-    followupInput.value = "";
+    if (res.ok && data.answer) {
+      qaHistory.push({ role: "user", text: question });
+      qaHistory.push({ role: "assistant", text: data.answer });
+      if (qaHistory.length > 12) qaHistory = qaHistory.slice(-12);
+    }
+    if (clearQaBtn) clearQaBtn.classList.remove("hidden");
+  } catch (err) {
+    pending.innerHTML = `
+      <div class="story-top" style="margin-bottom:6px">
+        <strong style="font-size:14px">${escapeHtml(question)}</strong>
+        <span class="provider-pill">Lỗi</span>
+      </div>
+      <div class="muted">${escapeHtml(err.message)}</div>
+    `;
   } finally {
     followupBtn.disabled = false;
   }
@@ -1265,7 +1421,15 @@ followupForm.addEventListener("submit", (e) => {
   e.preventDefault();
   askFollowup(followupInput.value.trim());
 });
-document.querySelectorAll(".qa-chip").forEach((btn) => btn.addEventListener("click", () => askFollowup(btn.dataset.q)));
+if (clearQaBtn) {
+  clearQaBtn.addEventListener("click", () => {
+    qaHistory = [];
+    followupAnswers.innerHTML = "";
+    clearQaBtn.classList.add("hidden");
+    showToast("Đã xóa lịch sử chat báo cáo này");
+  });
+}
+renderSmartQaChips(null);
 
 pinWatchlistBtn.addEventListener("click", async () => {
   if (!currentReport) return;
@@ -1447,7 +1611,10 @@ async function openApiKeyModal() {
         <div class="stack-row">
           <div class="stack-row-head">
             <div><strong>${escapeHtml(k.label)}</strong> <span class="muted">(${escapeHtml(k.free_note)})</span></div>
-            <span class="api-key-status ${k.present ? "" : "missing"}">${k.present ? `Đã lưu: ${escapeHtml(k.masked)}` : "Chưa có"}</span>
+            <div style="display:flex;align-items:center;gap:6px">
+              ${k.present ? `<button type="button" class="action-pill" style="padding:3px 9px;font-size:11.5px" data-test-key="${escapeHtml(k.name)}">Test</button>` : ""}
+              <span class="api-key-status ${k.present ? "" : "missing"}">${k.present ? `Đã lưu: ${escapeHtml(k.masked)}` : "Chưa có"}</span>
+            </div>
           </div>
           <div class="qa-input-row">
             <input type="password" data-key-input="${escapeHtml(k.name)}" placeholder="Dán ${escapeHtml(k.name)} mới..." />
@@ -1457,6 +1624,34 @@ async function openApiKeyModal() {
       `
       )
       .join("");
+
+    apiKeysList.querySelectorAll("[data-test-key]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const keyName = btn.dataset.testKey;
+        const origText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "Đang test...";
+        try {
+          const r = await fetch("/api/keys/test", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ key_name: keyName }),
+          });
+          const d = await r.json();
+          const ms = d.latency_ms ? ` (${d.latency_ms}ms)` : "";
+          if (d.ok) {
+            showToast(`✓ ${keyName}: ${d.message}${ms}`, "check");
+          } else {
+            showToast(`✗ ${keyName}: ${d.message || "Kết nối thất bại"}${ms}`, "alert-circle");
+          }
+        } catch (err) {
+          showToast(`✗ ${keyName}: ${err.message}`, "alert-circle");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
+      });
+    });
 
     apiKeysList.querySelectorAll("[data-save-key]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -1813,6 +2008,7 @@ function bootApp() {
   applyTheme(localStorage.getItem("l30d_theme") || "light");
   refreshIcons();
   loadHealth();
+  loadSettings();
   loadBookmarksState();
   loadHomeRecent();
 }
