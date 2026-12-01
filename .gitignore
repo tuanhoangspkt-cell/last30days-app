@@ -1,0 +1,17 @@
+# Local runtime state & secrets (never commit)
+usage.json
+watchlist.json
+bookmarks.json
+.env
+*.env
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+
+# OS files
+.DS_Store
+Thumbs.db

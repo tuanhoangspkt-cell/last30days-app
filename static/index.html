@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>last30days — Bản tin xu hướng cộng đồng 30 ngày qua</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&family=Newsreader:ital,opsz,wght@0,6..72,600;1,6..72,500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="/static/vendor/lucide.min.js" defer></script>
+  <script src="/static/vendor/marked.min.js" defer></script>
+  <script src="/static/vendor/purify.min.js" defer></script>
+</head>
+<body>
+  <div class="ambient-glow no-print" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <header class="topbar no-print">
+      <div class="topbar-inner">
+        <button id="brandHomeBtn" class="brand" type="button" title="Về trang chủ">
+          <span class="brand-mark"><i data-lucide="radar"></i></span>
+          <span class="brand-name">last30days</span>
+          <span class="brand-version">v4.8</span>
+        </button>
+
+        <div class="topbar-actions">
+          <div id="healthBadges" class="health-badges" title="Nguồn dữ liệu sẵn sàng"></div>
+          <div class="nav-divider"></div>
+          <button id="bookmarksBtn" class="nav-btn" type="button" title="Tủ bài hay đã lưu">
+            <i data-lucide="bookmark"></i>
+            <span class="nav-label">Đã lưu</span>
+            <span id="bmCountBadge" class="nav-count hidden">0</span>
+          </button>
+          <button id="watchlistBtn" class="nav-btn" type="button" title="Danh sách chủ đề theo dõi">
+            <i data-lucide="star"></i>
+            <span class="nav-label">Theo dõi</span>
+          </button>
+          <button id="apiKeyBtn" class="nav-btn" type="button" title="Quản lý API Key & Credit">
+            <i data-lucide="key-round"></i>
+            <span id="apiKeyBtnLabel" class="nav-label">API</span>
+          </button>
+          <button id="historyBtn" class="nav-btn" type="button" title="Lịch sử báo cáo">
+            <i data-lucide="clock-3"></i>
+            <span class="nav-label">Lịch sử</span>
+          </button>
+          <button id="themeToggleBtn" class="icon-btn" type="button" title="Đổi giao diện Sáng / Tối">
+            <i data-lucide="moon"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Hero + Search Console -->
+      <section id="heroSection" class="hero-section no-print">
+        <div class="hero-intro">
+          <div class="hero-pill">
+            <span class="pulse-dot"></span>
+            <span>Dữ liệu cộng đồng trực tiếp • Không phải tin PR</span>
+          </div>
+          <h1 class="hero-headline">
+            Lắng nghe cộng đồng trong <span class="serif-accent">30 ngày qua</span>
+          </h1>
+          <p class="hero-sub">
+            Tổng hợp video, thảo luận, trích dẫn thật và cảm xúc thị trường từ TikTok, YouTube, Reddit, Hacker News &amp; Polymarket.
+          </p>
+        </div>
+
+        <div class="search-console">
+          <div class="console-top">
+            <div class="segmented-tabs" role="tablist">
+              <button type="button" class="seg-tab active" data-mode="single">
+                <i data-lucide="search"></i>
+                <span>Chủ đề</span>
+              </button>
+              <button type="button" class="seg-tab" data-mode="compare">
+                <i data-lucide="scale"></i>
+                <span>So sánh A vs B</span>
+              </button>
+              <button type="button" class="seg-tab" data-mode="trending">
+                <i data-lucide="flame"></i>
+                <span>Đang hot</span>
+              </button>
+            </div>
+
+            <div class="depth-segmented" role="group" aria-label="Độ sâu nghiên cứu">
+              <button type="button" class="depth-pill" data-depth="quick" title="Nhanh, ít lượt gọi API">Nhanh</button>
+              <button type="button" class="depth-pill active" data-depth="default" title="Cân bằng tốc độ và độ phủ">Tiêu chuẩn</button>
+              <button type="button" class="depth-pill" data-depth="deep" title="Quét sâu nhiều nguồn hơn">Sâu</button>
+            </div>
+          </div>
+
+          <form id="searchForm" class="search-form">
+            <div id="singleInputRow" class="input-capsule">
+              <i data-lucide="sparkles" class="input-icon"></i>
+              <input
+                id="topicInput"
+                type="text"
+                placeholder="Nhập chủ đề bất kỳ (vd: bất động sản Việt Nam, AI agents, giá vàng...)"
+                autocomplete="off"
+              />
+              <kbd class="kbd-hint">Ctrl K</kbd>
+              <button id="submitBtn" class="btn-primary" type="submit">
+                <span>Khám phá</span>
+                <i data-lucide="arrow-right"></i>
+              </button>
+            </div>
+
+            <div id="compareInputRow" class="compare-capsule hidden">
+              <input id="topicAInput" type="text" placeholder="Chủ đề A (vd: Chung cư Hà Nội)" autocomplete="off" />
+              <span class="vs-chip">VS</span>
+              <input id="topicBInput" type="text" placeholder="Chủ đề B (vd: Chung cư TP.HCM)" autocomplete="off" />
+              <button id="compareSubmitBtn" class="btn-primary" type="submit">
+                <span>So sánh</span>
+                <i data-lucide="arrow-right"></i>
+              </button>
+            </div>
+
+            <div id="trendingInputRow" class="input-capsule hidden">
+              <i data-lucide="flame" class="input-icon"></i>
+              <input
+                id="trendingDomainInput"
+                type="text"
+                placeholder="Lĩnh vực muốn xem xu hướng (để trống = Tổng hợp toàn mạng)..."
+                autocomplete="off"
+              />
+              <button id="trendingSubmitBtn" class="btn-primary" type="submit">
+                <span>Quét xu hướng</span>
+                <i data-lucide="arrow-right"></i>
+              </button>
+            </div>
+
+            <div id="sourcePickerRow" class="source-picker-row">
+              <span class="picker-label"><i data-lucide="sliders-horizontal"></i> Nguồn:</span>
+              <button type="button" class="src-pick active" data-src="all">Tất cả</button>
+              <button type="button" class="src-pick" data-src="tiktok">TikTok</button>
+              <button type="button" class="src-pick" data-src="youtube">YouTube</button>
+              <button type="button" class="src-pick" data-src="reddit">Reddit</button>
+              <button type="button" class="src-pick" data-src="instagram">Instagram</button>
+              <button type="button" class="src-pick" data-src="hackernews">Hacker News</button>
+              <button type="button" class="src-pick" data-src="polymarket">Polymarket</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Discovery Starter Grid (visible only on Home) -->
+        <div id="homeDiscovery" class="home-discovery">
+          <div class="starter-grid">
+            <button type="button" class="starter-card chip" data-topic="bất động sản Việt Nam">
+              <span class="starter-icon tint-indigo"><i data-lucide="building-2"></i></span>
+              <div class="starter-copy">
+                <strong>Bất động sản Việt Nam</strong>
+                <span>Giá chung cư, thanh khoản &amp; lãi suất tháng qua</span>
+              </div>
+              <i data-lucide="arrow-up-right" class="starter-arrow"></i>
+            </button>
+            <button type="button" class="starter-card chip" data-topic="AI coding agents">
+              <span class="starter-icon tint-emerald"><i data-lucide="cpu"></i></span>
+              <div class="starter-copy">
+                <strong>AI Coding Agents</strong>
+                <span>Công cụ lập trình AI đang bùng nổ trên HN &amp; YouTube</span>
+              </div>
+              <i data-lucide="arrow-up-right" class="starter-arrow"></i>
+            </button>
+            <button type="button" class="starter-card chip" data-topic="giá vàng hôm nay">
+              <span class="starter-icon tint-amber"><i data-lucide="coins"></i></span>
+              <div class="starter-copy">
+                <strong>Giá vàng &amp; Vĩ mô</strong>
+                <span>Phản ứng nhà đầu tư và dòng tiền tích trữ</span>
+              </div>
+              <i data-lucide="arrow-up-right" class="starter-arrow"></i>
+            </button>
+            <button type="button" class="starter-card chip compare-chip" data-a="Chung cư Hà Nội" data-b="Chung cư TP.HCM">
+              <span class="starter-icon tint-rose"><i data-lucide="scale"></i></span>
+              <div class="starter-copy">
+                <strong>Hà Nội vs TP.HCM</strong>
+                <span>So sánh trực tiếp sức mua và giá thứ cấp hai đầu cầu</span>
+              </div>
+              <i data-lucide="arrow-up-right" class="starter-arrow"></i>
+            </button>
+          </div>
+
+          <div id="homeRecentBlock" class="home-recent hidden">
+            <div class="home-recent-head">
+              <span><i data-lucide="history"></i> Mở nhanh báo cáo gần đây</span>
+            </div>
+            <div id="homeRecentList" class="home-recent-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Live Progress + Skeleton -->
+      <section id="progressSection" class="progress-shell hidden no-print">
+        <div class="progress-card">
+          <div class="progress-header">
+            <div class="radar-pulse">
+              <span></span>
+            </div>
+            <div class="progress-text">
+              <h2 id="progressTitle">Đang tổng hợp bản tin...</h2>
+              <p id="progressSub" class="muted">Đang kết nối các nền tảng xã hội trong 30 ngày qua</p>
+            </div>
+            <div class="progress-right">
+              <span id="elapsedBadge" class="elapsed-badge">0.0s</span>
+              <button id="cancelJobBtn" class="btn-danger-ghost" type="button">
+                <i data-lucide="square"></i>
+                <span>Dừng</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="step-track">
+            <div class="step-item active" id="step1"><span class="step-dot"></span><span>Quét đa nền tảng</span></div>
+            <div class="step-line"></div>
+            <div class="step-item" id="step2"><span class="step-dot"></span><span>Lọc &amp; gom cụm</span></div>
+            <div class="step-line"></div>
+            <div class="step-item" id="step3"><span class="step-dot"></span><span>Tóm tắt &amp; cảm xúc</span></div>
+          </div>
+
+          <details class="log-details">
+            <summary>Xem nhật ký trực tiếp</summary>
+            <pre id="progressLogs" class="log-box"></pre>
+          </details>
+        </div>
+
+        <div class="skeleton-grid" aria-hidden="true">
+          <div class="skeleton-card wide">
+            <div class="sk-line short"></div>
+            <div class="sk-line"></div>
+            <div class="sk-line med"></div>
+          </div>
+          <div class="skeleton-card">
+            <div class="sk-line short"></div>
+            <div class="sk-line"></div>
+          </div>
+          <div class="skeleton-card">
+            <div class="sk-line short"></div>
+            <div class="sk-line"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Error / Warning Alerts -->
+      <section id="errorSection" class="alert-banner alert-error hidden no-print">
+        <i data-lucide="alert-circle"></i>
+        <div>
+          <strong>Không thể hoàn tất tra cứu</strong>
+          <p id="errorMessage"></p>
+        </div>
+      </section>
+
+      <section id="apiWarningBanner" class="alert-banner alert-warn hidden no-print">
+        <i data-lucide="triangle-alert"></i>
+        <div class="alert-body">
+          <strong>API ScrapeCreators sắp hết hoặc đã hết credit</strong>
+          <p id="apiWarningText">Một số nguồn (TikTok, Instagram, Threads) có thể bị thiếu. Hãy thay key mới để lấy đủ dữ liệu.</p>
+        </div>
+        <button id="switchApiQuickBtn" class="btn-primary btn-sm" type="button">Thay API Key</button>
+      </section>
+
+      <!-- Editorial Report Output -->
+      <article id="resultsSection" class="results-article hidden">
+        <header class="article-header">
+          <div class="article-header-top">
+            <span class="article-kicker"><i data-lucide="calendar-range"></i> BẢN TIN 30 NGÀY QUA</span>
+            <div class="summary-actions no-print">
+              <button id="translateViBtn" class="action-pill" type="button" title="Dịch nguồn tiếng Anh sang tiếng Việt">
+                <i data-lucide="languages"></i><span>Dịch VI</span>
+              </button>
+              <button id="pinWatchlistBtn" class="action-pill" type="button" title="Thêm vào danh sách theo dõi">
+                <i data-lucide="star"></i><span>Theo dõi</span>
+              </button>
+              <button id="exportHtmlBtn" class="action-pill" type="button" title="Tải về file báo cáo HTML độc lập">
+                <i data-lucide="file-code-2"></i><span>HTML</span>
+              </button>
+              <button id="printPdfBtn" class="action-pill" type="button" title="In hoặc lưu PDF">
+                <i data-lucide="printer"></i><span>PDF</span>
+              </button>
+              <button id="copySummaryBtn" class="action-pill" type="button" title="Sao chép nhanh tóm tắt">
+                <i data-lucide="copy"></i><span>Sao chép</span>
+              </button>
+            </div>
+          </div>
+
+          <h1 id="resultTopic" class="article-title"></h1>
+          <div id="resultMeta" class="pulse-bar"></div>
+        </header>
+
+        <div id="singleResultsContainer">
+          <nav class="result-tabs no-print" role="tablist">
+            <button type="button" class="rtab active" data-rtab="overview">
+              <i data-lucide="sparkles"></i><span>Tổng quan</span>
+            </button>
+            <button type="button" class="rtab" data-rtab="videos">
+              <i data-lucide="play-circle"></i><span>Video</span><span id="cntVideos" class="tab-cnt"></span>
+            </button>
+            <button type="button" class="rtab" data-rtab="discussions">
+              <i data-lucide="message-square"></i><span>Thảo luận</span><span id="cntDisc" class="tab-cnt"></span>
+            </button>
+            <button type="button" class="rtab" data-rtab="all">
+              <i data-lucide="layers"></i><span>Tất cả nguồn</span><span id="cntAll" class="tab-cnt"></span>
+            </button>
+            <button type="button" class="rtab" data-rtab="studio">
+              <i data-lucide="pen-tool"></i><span>Content Studio</span>
+            </button>
+          </nav>
+
+          <!-- Tab 1: Overview -->
+          <div id="tabOverview" class="tab-pane">
+            <section id="aiSummaryCard" class="brief-card hidden">
+              <div class="card-kicker-row">
+                <span class="kicker-tag"><i data-lucide="zap"></i> ĐỌC TRONG 10 GIÂY</span>
+                <span id="aiProviderBadge" class="provider-pill"></span>
+              </div>
+              <div id="aiSummaryBody" class="prose-body"></div>
+            </section>
+
+            <section id="insightsBlock" class="insights-section hidden"></section>
+
+            <section id="chartsBlock" class="charts-grid hidden"></section>
+
+            <section id="clustersBlock" class="editorial-section hidden">
+              <div class="section-heading">
+                <i data-lucide="flame"></i>
+                <h2>Câu chuyện đáng chú ý</h2>
+              </div>
+              <div id="clustersList" class="stories-list"></div>
+            </section>
+
+            <section id="quotesBlock" class="editorial-section hidden">
+              <div class="section-heading">
+                <i data-lucide="quote"></i>
+                <h2>Cộng đồng nói gì?</h2>
+              </div>
+              <div id="quotesList" class="quotes-grid"></div>
+            </section>
+          </div>
+
+          <!-- Tab 2: Videos -->
+          <div id="tabVideos" class="tab-pane hidden">
+            <div id="videosList" class="video-grid"></div>
+          </div>
+
+          <!-- Tab 3: Discussions -->
+          <div id="tabDiscussions" class="tab-pane hidden">
+            <div id="discussionsList" class="feed-list"></div>
+          </div>
+
+          <!-- Tab 4: All Sources -->
+          <div id="tabAll" class="tab-pane hidden">
+            <div class="feed-toolbar no-print">
+              <div class="inline-search">
+                <i data-lucide="search"></i>
+                <input id="feedSearchInput" type="text" placeholder="Lọc theo từ khóa trong kết quả..." />
+              </div>
+              <select id="feedSortSelect" class="sort-select" aria-label="Sắp xếp kết quả">
+                <option value="relevance">Sắp xếp: Liên quan nhất</option>
+                <option value="views">Nhiều lượt xem nhất</option>
+                <option value="likes">Nhiều lượt thích nhất</option>
+                <option value="comments">Nhiều bình luận nhất</option>
+                <option value="newest">Mới nhất</option>
+              </select>
+            </div>
+            <div id="sourceFilters" class="source-filters no-print"></div>
+            <div id="resultsList" class="feed-list"></div>
+          </div>
+
+          <!-- Tab 5: Content Studio -->
+          <div id="tabStudio" class="tab-pane hidden no-print">
+            <section class="brief-card">
+              <div class="card-kicker-row">
+                <span class="kicker-tag"><i data-lucide="pen-tool"></i> CONTENT STUDIO 1-CLICK</span>
+                <span id="studioProvider" class="provider-pill"></span>
+              </div>
+              <p class="muted" style="margin-bottom:14px">Chuyển hóa dữ liệu 30 ngày vừa thu thập thành bài đăng, kịch bản hoặc email dùng ngay.</p>
+
+              <div class="studio-formats">
+                <button type="button" class="studio-card-btn" data-studio-fmt="facebook">
+                  <span class="starter-icon tint-indigo"><i data-lucide="share-2"></i></span>
+                  <div>
+                    <strong>Bài Facebook / LinkedIn</strong>
+                    <span class="muted">Hook thu hút + số liệu + hashtag</span>
+                  </div>
+                </button>
+                <button type="button" class="studio-card-btn" data-studio-fmt="tiktok">
+                  <span class="starter-icon tint-rose"><i data-lucide="clapperboard"></i></span>
+                  <div>
+                    <strong>Kịch bản TikTok / Reels 60s</strong>
+                    <span class="muted">Chia mốc 0–5s, 5–45s, 45–60s</span>
+                  </div>
+                </button>
+                <button type="button" class="studio-card-btn" data-studio-fmt="email">
+                  <span class="starter-icon tint-emerald"><i data-lucide="mail"></i></span>
+                  <div>
+                    <strong>Email điểm tin gửi nhóm</strong>
+                    <span class="muted">Chuyên nghiệp, kèm link nguồn</span>
+                  </div>
+                </button>
+              </div>
+
+              <div class="inline-search" style="margin-top:14px">
+                <i data-lucide="sliders"></i>
+                <input id="studioToneInput" type="text" placeholder="Tùy chọn giọng văn / đối tượng (vd: Chuyên gia phân tích gửi nhà đầu tư)..." />
+              </div>
+
+              <div id="studioOutputWrap" class="hidden" style="margin-top:16px">
+                <textarea id="studioTextarea" class="studio-textarea" rows="13"></textarea>
+                <div class="studio-footer">
+                  <span class="muted">Bạn có thể chỉnh sửa trực tiếp trước khi sao chép</span>
+                  <button id="copyStudioBtn" type="button" class="btn-primary btn-sm">
+                    <i data-lucide="copy"></i><span>Sao chép nội dung</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Compare / Trending / Batch Views -->
+        <div id="compareResultsContainer" class="hidden">
+          <section id="compareAiBox" class="brief-card hidden" style="margin-bottom:18px"></section>
+          <div id="compareGrid" class="compare-grid"></div>
+        </div>
+
+        <div id="trendingResultsContainer" class="hidden">
+          <div id="trendingList" class="stories-list"></div>
+        </div>
+
+        <div id="batchResultsContainer" class="hidden">
+          <div id="batchList" class="stories-list"></div>
+        </div>
+
+        <!-- Follow-up Q&A -->
+        <section id="followupBox" class="followup-card hidden no-print">
+          <div class="card-kicker-row">
+            <span class="kicker-tag"><i data-lucide="messages-square"></i> HỎI TIẾP TRÊN BÁO CÁO NÀY</span>
+            <span class="provider-pill">Miễn phí • Không tốn credit</span>
+          </div>
+          <div class="qa-chips-row">
+            <button type="button" class="qa-chip" data-q="Cộng đồng đang khen hay chê điểm gì nhiều nhất?">Khen / chê gì nhất?</button>
+            <button type="button" class="qa-chip" data-q="Những con số, mức giá hoặc sự kiện đáng chú ý nhất là gì?">Con số &amp; mức giá?</button>
+            <button type="button" class="qa-chip" data-q="Tóm tắt 3 rủi ro hoặc tranh cãi lớn nhất">3 rủi ro lớn nhất?</button>
+          </div>
+          <form id="followupForm" class="qa-input-row">
+            <input id="followupInput" type="text" placeholder="Đặt câu hỏi sâu hơn về dữ liệu vừa tìm được..." />
+            <button id="followupBtn" type="submit" class="btn-primary btn-sm">
+              <i data-lucide="send"></i><span>Hỏi</span>
+            </button>
+          </form>
+          <div id="followupAnswers" class="qa-answers"></div>
+        </section>
+      </article>
+    </main>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container no-print" aria-live="polite"></div>
+
+  <!-- Modals -->
+  <div id="historyModal" class="modal hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="historyBackdrop"></div>
+    <div class="modal-panel modal-lg">
+      <div class="modal-header">
+        <div class="modal-title"><i data-lucide="clock-3"></i><h3>Lịch sử báo cáo</h3></div>
+        <button id="closeHistoryBtn" class="icon-btn" type="button"><i data-lucide="x"></i></button>
+      </div>
+      <div class="modal-body history-layout">
+        <ul id="historyList" class="history-list"></ul>
+        <div id="historyPreview" class="history-preview prose-body">
+          <p class="muted">Chọn một báo cáo bên trái để mở lại bằng giao diện đẹp hoặc xem trước.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="apiKeyModal" class="modal hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="apiKeyBackdrop"></div>
+    <div class="modal-panel modal-md">
+      <div class="modal-header">
+        <div class="modal-title"><i data-lucide="key-round"></i><h3>Quản lý &amp; Thay API Key</h3></div>
+        <button id="closeApiKeyBtn" class="icon-btn" type="button"><i data-lucide="x"></i></button>
+      </div>
+      <div class="modal-body modal-stack">
+        <div id="apiUsageBox" class="info-banner"></div>
+        <div id="apiKeysList" class="stack-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="watchlistModal" class="modal hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="watchlistBackdrop"></div>
+    <div class="modal-panel modal-md">
+      <div class="modal-header">
+        <div class="modal-title"><i data-lucide="star"></i><h3>Danh sách theo dõi</h3></div>
+        <div class="modal-head-actions">
+          <button id="runAllWatchlistBtn" class="btn-primary btn-sm" type="button">
+            <i data-lucide="refresh-cw"></i><span>Cập nhật tất cả</span>
+          </button>
+          <button id="closeWatchlistBtn" class="icon-btn" type="button"><i data-lucide="x"></i></button>
+        </div>
+      </div>
+      <div class="modal-body modal-stack">
+        <div id="scheduleBar" class="info-banner"></div>
+        <div class="qa-input-row">
+          <input id="watchlistAddInput" type="text" placeholder="Thêm chủ đề muốn theo dõi định kỳ..." />
+          <button id="watchlistAddBtn" type="button" class="btn-primary btn-sm">Thêm</button>
+        </div>
+        <div id="watchlistItems" class="stack-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="bookmarksModal" class="modal hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="bookmarksBackdrop"></div>
+    <div class="modal-panel modal-md">
+      <div class="modal-header">
+        <div class="modal-title"><i data-lucide="bookmark"></i><h3>Tủ bài viết đã lưu</h3></div>
+        <div class="modal-head-actions">
+          <button id="copyBookmarksBtn" class="action-pill" type="button"><i data-lucide="copy"></i><span>Chép link</span></button>
+          <button id="closeBookmarksBtn" class="icon-btn" type="button"><i data-lucide="x"></i></button>
+        </div>
+      </div>
+      <div class="modal-body modal-stack">
+        <div class="inline-search">
+          <i data-lucide="search"></i>
+          <input id="bookmarkSearchInput" type="text" placeholder="Tìm trong tủ bài đã lưu..." />
+        </div>
+        <div id="bookmarksList" class="stack-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
