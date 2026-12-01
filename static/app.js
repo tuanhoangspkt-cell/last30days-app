@@ -1611,8 +1611,9 @@ async function openApiKeyModal() {
         <div class="stack-row">
           <div class="stack-row-head">
             <div><strong>${escapeHtml(k.label)}</strong> <span class="muted">(${escapeHtml(k.free_note)})</span></div>
-            <div style="display:flex;align-items:center;gap:6px">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
               ${k.present ? `<button type="button" class="action-pill" style="padding:3px 9px;font-size:11.5px" data-test-key="${escapeHtml(k.name)}">Test</button>` : ""}
+              ${k.present ? `<button type="button" class="btn-danger-ghost" style="padding:3px 9px;font-size:11.5px" data-del-key="${escapeHtml(k.name)}" title="Xóa API key này khỏi cấu hình">Xóa</button>` : ""}
               <span class="api-key-status ${k.present ? "" : "missing"}">${k.present ? `Đã lưu: ${escapeHtml(k.masked)}` : "Chưa có"}</span>
             </div>
           </div>
@@ -1649,6 +1650,26 @@ async function openApiKeyModal() {
         } finally {
           btn.disabled = false;
           btn.textContent = origText;
+        }
+      });
+    });
+
+    apiKeysList.querySelectorAll("[data-del-key]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const keyName = btn.dataset.delKey;
+        if (!window.confirm(`Bạn có chắc muốn xóa ${keyName} khỏi cấu hình?`)) return;
+        btn.disabled = true;
+        try {
+          const r = await fetch(`/api/keys/${encodeURIComponent(keyName)}`, { method: "DELETE" });
+          const d = await r.json();
+          if (!r.ok) throw new Error(d.error || "Không thể xóa key");
+          if (keyName === "SCRAPECREATORS_API_KEY") apiWarningBanner.classList.add("hidden");
+          showToast(`Đã xóa ${keyName}`, "trash-2");
+          await loadHealth();
+          await openApiKeyModal();
+        } catch (err) {
+          showToast(err.message, "alert-circle");
+          btn.disabled = false;
         }
       });
     });

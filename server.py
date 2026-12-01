@@ -2060,6 +2060,21 @@ class AppHandler(BaseHTTPRequestHandler):
             save_bookmarks(items)
             self._send_json({"items": items})
             return
+        if parsed.path.startswith("/api/keys/"):
+            key_name = unquote(parsed.path[len("/api/keys/"):]).strip()
+            if key_name not in ALLOWED_KEY_NAMES:
+                self._send_json({"error": "Tên API key không hợp lệ"}, status=400)
+                return
+            upsert_env_key(key_name, "")
+            os.environ.pop(key_name, None)
+            if key_name == "SCRAPECREATORS_API_KEY":
+                usage = load_usage()
+                usage["scrapecreators_runs"] = 0
+                usage["scrapecreators_exhausted"] = False
+                usage["last_key_mask"] = ""
+                save_usage(usage)
+            self._send_json({"ok": True, "deleted": key_name})
+            return
         if parsed.path.startswith("/api/key-pool/"):
             rest = parsed.path[len("/api/key-pool/"):].split("/")
             if len(rest) == 2 and rest[0] in POOL_KEY_NAMES and rest[1].isdigit():
